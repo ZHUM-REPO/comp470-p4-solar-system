@@ -1,0 +1,338 @@
+import logging
+import math
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import glfw
+import numpy as np
+
+import sandbox
+from dev.fake_physics import FakePhysics, load_demo
+from dev.demo_member3 import look_at, perspective
+from sandbox import AU_KM, G_SI, Sandbox
+
+logging.disable(logging.CRITICAL)
+
+
+def make():
+    records, states, epoch = load_demo()
+    physics = FakePhysics(records, states)
+    events = []
+    sb = Sandbox(physics, records, epoch, on_change=events.append)
+    return sb, physics, events
+
+
+class Recorder:
+    def __init__(self, inner):
+        self.inner = inner
+        self.calls = []
+
+    def __getattr__(self, name):
+        target = getattr(self.inner, name)
+        if not callable(target):
+            return target
+
+        def wrapped(*args):
+            self.calls.append((name, args))
+            return target(*args)
+
+        return wrapped
+
+
+class TimeTests(unittest.TestCase):
+    def test_default_speed_is_one_day_per_second(self):
+        sb, _, _ = make()
+        self.assertEqual(sb.time.rate, sandbox.DAY_S)
+        self.assertAlmostEqual(sb.frame(0.05), 0.05 * sandbox.DAY_S)
+
+    def test_pause_stops_time_and_physics(self):
+        sb, physics, _ = make()
+        before = physics.local_positions().copy()
+        sb.on_key(glfw.KEY_SPACE, glfw.PRESS)
+        self.assertEqual(sb.frame(0.05), 0.0)
+        np.testing.assert_array_equal(before, physics.local_positions())
+        self.assertIn("paused", sb.time.speed_text())
+
+    def test_faster_slower_and_limits(self):
+        sb, _, _ = make()
+        for _ in range(20):
+            sb.on_key(glfw.KEY_PERIOD, glfw.PRESS)
+        self.assertEqual(sb.time.speed_index, len(sandbox.SPEEDS) - 1)
+        for _ in range(20):
+            sb.on_key(glfw.KEY_COMMA, glfw.PRESS)
+        self.assertEqual(sb.time.speed_index, 0)
+
+    def test_reverse_runs_backwards_and_retraces(self):
+        sb, physics, _ = make()
+        start = physics.local_positions().copy()
+        for _ in range(30):
+            sb.frame(1 / 60)
+        sb.on_key(glfw.KEY_R, glfw.PRESS)
+        self.assertLess(sb.time.rate, 0)
+        for _ in range(30):
+            sb.frame(1 / 60)
+        self.assertAlmostEqual(sb.time.t, 0.0, delta=1e-6)
+        earth = sb.index_of["Earth"]
+        self.assertLess(np.linalg.norm(physics.local_positions()[earth] - start[earth]), 1.0)
+
+    def test_long_frames_are_clamped(self):
+        sb, _, _ = make()
+        self.assertAlmostEqual(sb.frame(5.0), sandbox.MAX_REAL_DT * sandbox.DAY_S)
+
+    def test_date_text(self):
+        sb, _, _ = make()
+        sb.frame(1 / 60)
+        self.assertTrue(sb.time.date_text().startswith("2026-12-03 00:24"))
+        self.assertTrue(sb.time.date_text().endswith("TDB"))
+
+
+class SelectionTests(unittest.TestCase):
+    def test_starts_on_root_and_cycles(self):
+        sb, _, _ = make()
+        self.assertEqual(sb.names[sb.selected], "Sun")
+        sb.on_key(glfw.KEY_TAB, glfw.PRESS)
+        self.assertEqual(sb.names[sb.selected], "Earth")
+        sb.on_key(glfw.KEY_TAB, glfw.PRESS, glfw.MOD_SHIFT)
+        sb.on_key(glfw.KEY_TAB, glfw.PRESS, glfw.MOD_SHIFT)
+        self.assertEqual(sb.names[sb.selected], sb.names[-1])
+
+    def test_parent_and_home(self):
+        sb, _, _ = make()
+        sb.select(sb.index_of["Io"])
+        sb.on_key(glfw.KEY_BACKSPACE, glfw.PRESS)
+        self.assertEqual(sb.names[sb.selected], "Jupiter")
+        sb.on_key(glfw.KEY_HOME, glfw.PRESS)
+        self.assertEqual(sb.names[sb.selected], "Sun")
+
+    def test_system_shows_parent_children_and_siblings(self):
+        sb, _, _ = make()
+        names = {sb.names[j] for j in sb.system_indices(sb.index_of["Earth"])}
+        self.assertEqual(names, {"Earth", "Moon", "Sun", "Jupiter", "Test particle"})
+        names = {sb.names[j] for j in sb.system_indices(sb.index_of["Io"])}
+        self.assertEqual(names, {"Io", "Jupiter"})
+
+    def test_click_picks_nearest_dot(self):
+        sb, _, _ = make()
+        earth = sb.index_of["Earth"]
+        eye = sb.world[earth] + np.array([0.0, 2e6, 3e6])
+        view = look_at(eye, sb.world[earth], np.array([0.0, 1.0, 0.0]))
+        proj = perspective(45.0, 1.6, 1000.0, 1e10)
+        sb.view, sb.proj, sb.fb_size, sb.win_size = view, proj, (1280, 800), (640, 400)
+        sb.on_mouse_button(glfw.MOUSE_BUTTON_LEFT, glfw.PRESS, 0, (320.0, 200.0))
+        self.assertTrue(sb.on_mouse_button(glfw.MOUSE_BUTTON_LEFT, glfw.RELEASE, 0, (321.0, 200.0)))
+        self.assertEqual(sb.names[sb.selected], "Earth")
+
+    def test_drag_does_not_pick(self):
+        sb, _, _ = make()
+        sb.view = look_at(np.array([0.0, 1e8, 1e8]), np.zeros(3), np.array([0.0, 1.0, 0.0]))
+        sb.proj = perspective(45.0, 1.0, 1000.0, 1e10)
+        sb.on_mouse_button(glfw.MOUSE_BUTTON_LEFT, glfw.PRESS, 0, (100.0, 100.0))
+        self.assertFalse(sb.on_mouse_button(glfw.MOUSE_BUTTON_LEFT, glfw.RELEASE, 0, (180.0, 100.0)))
+
+    def test_pick_prefers_planet_over_moon_when_overlapping(self):
+        xy = np.array([[100.0, 100.0], [101.0, 100.0]])
+        front = np.array([True, True])
+        self.assertEqual(sandbox.pick_index((101.0, 100.0), xy, front, ["planet", "moon"]), 0)
+        self.assertIsNone(sandbox.pick_index((300.0, 300.0), xy, front, ["planet", "moon"]))
+
+    def test_points_behind_camera_are_not_picked(self):
+        view = look_at(np.zeros(3), np.array([0.0, 0.0, -1.0]), np.array([0.0, 1.0, 0.0]))
+        proj = perspective(45.0, 1.0, 1.0, 1e6)
+        xy, front = sandbox.project(np.array([[0.0, 0.0, -10.0], [0.0, 0.0, 10.0]]), sandbox.relative_vp(view, proj), 100, 100)
+        self.assertTrue(front[0])
+        self.assertFalse(front[1])
+        np.testing.assert_allclose(xy[0], [50.0, 50.0])
+
+
+class MassTests(unittest.TestCase):
+    def test_multiply_and_divide_through_physics(self):
+        sb, physics, events = make()
+        rec = Recorder(physics)
+        sb.physics = rec
+        j = sb.index_of["Jupiter"]
+        sb.select(j)
+        published = sb.current_gm(j)
+        sb.on_key(glfw.KEY_M, glfw.PRESS)
+        self.assertEqual(rec.calls[-1], ("set_gm", (j, published * 10.0)))
+        self.assertAlmostEqual(physics.gm[j], published * 10.0)
+        self.assertIn("10 × published", sb.info_lines()[2])
+        sb.on_key(glfw.KEY_M, glfw.PRESS, glfw.MOD_SHIFT)
+        self.assertAlmostEqual(physics.gm[j], published)
+        self.assertNotIn("Jupiter", sb.gm_override)
+        self.assertEqual(events[-1]["type"], "gm")
+
+    def test_massless_body_cannot_be_scaled(self):
+        sb, physics, _ = make()
+        sb.select(sb.index_of["Test particle"])
+        self.assertFalse(sb.scale_mass(10.0))
+        self.assertIn("massless", sb.message)
+
+    def test_heavier_jupiter_changes_io_orbit(self):
+        sb1, p1, _ = make()
+        sb2, p2, _ = make()
+        sb2.select(sb2.index_of["Jupiter"])
+        sb2.scale_mass(10.0)
+        for _ in range(20):
+            sb1.frame(1 / 60)
+            sb2.frame(1 / 60)
+        io = sb1.index_of["Io"]
+        self.assertGreater(np.linalg.norm(p1.local_positions()[io] - p2.local_positions()[io]), 1e4)
+
+
+class AddDeleteTests(unittest.TestCase):
+    def test_delete_moves_children_to_parent(self):
+        sb, physics, events = make()
+        sb.select(sb.index_of["Earth"])
+        self.assertTrue(sb.delete_selected())
+        self.assertNotIn("Earth", sb.names)
+        self.assertEqual(sb.parent_names[sb.index_of["Moon"]], "Sun")
+        self.assertEqual(sb.names[sb.selected], "Sun")
+        self.assertEqual(physics.names, sb.names)
+        self.assertEqual(len(sb.local), len(sb.records))
+        self.assertEqual(events[-1]["children"], ["Moon"])
+        self.assertNotIn("Earth", sb.trails.trails)
+
+    def test_root_cannot_be_deleted(self):
+        sb, _, _ = make()
+        self.assertFalse(sb.delete_selected())
+        self.assertIn("Sun", sb.names)
+
+    def test_add_jupiter_mass_planet_on_circular_prograde_orbit(self):
+        sb, physics, events = make()
+        sb.on_key(glfw.KEY_F2, glfw.PRESS)
+        i = sb.index_of["Jupiter-mass planet"]
+        self.assertEqual(sb.selected, i)
+        rec = sb.records[i]
+        self.assertEqual(rec["gm"], sb.records[sb.index_of["Jupiter"]]["gm"])
+        pos, vel = events[-1]["state"]
+        r = np.linalg.norm(pos)
+        self.assertAlmostEqual(r, 3.0 * AU_KM)
+        gm = sb.current_gm(sb.root_index()) + rec["gm"]
+        self.assertAlmostEqual(np.linalg.norm(vel), math.sqrt(gm / r))
+        h_world = np.cross(pos, vel)
+        self.assertGreater(h_world[1], 0.0)
+
+    def test_add_star_twice_gets_unique_names(self):
+        sb, _, _ = make()
+        sb.add_preset("star")
+        sb.add_preset("star")
+        self.assertIn("Visitor star", sb.names)
+        self.assertIn("Visitor star 2", sb.names)
+        star = sb.records[sb.index_of["Visitor star"]]
+        self.assertEqual(star["gm"], sb.records[sb.root_index()]["gm"])
+
+    def test_ecliptic_to_world_axes(self):
+        np.testing.assert_array_equal(sandbox.ecliptic_to_world([1.0, 2.0, 3.0]), [1.0, 3.0, -2.0])
+        x, y, z = (sandbox.ecliptic_to_world(v) for v in np.identity(3))
+        np.testing.assert_allclose(np.cross(x, y), z)
+
+
+class GravityTests(unittest.TestCase):
+    def test_force_is_mass_times_acceleration(self):
+        sb, _, _ = make()
+        earth = sb.index_of["Earth"]
+        pulls = sb.gravity(earth)
+        self.assertEqual(pulls[0].name, "Sun")
+        mass = sb.current_gm(earth) * 1e9 / G_SI
+        self.assertAlmostEqual(pulls[0].force / (mass * pulls[0].accel), 1.0)
+        r_m = np.linalg.norm(sb.local[earth]) * 1000.0
+        expected = sb.current_gm(sb.root_index()) * 1e9 * mass / r_m ** 2
+        self.assertAlmostEqual(pulls[0].force / expected, 1.0, places=6)
+
+    def test_pulls_sorted_strongest_first(self):
+        sb, _, _ = make()
+        accels = [p.accel for p in sb.gravity(sb.index_of["Moon"])]
+        self.assertEqual(accels, sorted(accels, reverse=True))
+
+    def test_massless_body_shows_acceleration(self):
+        sb, _, _ = make()
+        sb.select(sb.index_of["Test particle"])
+        lines = sb.info_lines()
+        self.assertTrue(any("acceleration, massless" in line for line in lines))
+        self.assertTrue(any("m/s²" in line for line in lines))
+        self.assertTrue(all(p.force is None for p in sb.gravity()))
+
+    def test_arrow_length_log_scale(self):
+        f = sandbox.arrow_length_factors([1.0, 0.1, 0.01, 1e-30])
+        np.testing.assert_allclose(f[:3], [1.0, 0.9, 0.8])
+        self.assertEqual(f[3], sandbox.ARROW_FLOOR)
+
+    def test_arrow_mesh_has_nine_vertices_per_arrow(self):
+        v, c = sandbox.arrow_mesh(np.zeros(3), [np.array([1.0, 0.0, 0.0])] * 2, [1.0, 0.5], 0.01,
+                                  [(1, 0, 0), (0, 1, 0)], np.array([0.0, 0.0, -1.0]))
+        self.assertEqual(v.shape, (18, 3))
+        self.assertAlmostEqual(float(v[8, 0]), 1.0)
+
+    def test_arrow_geometry_points_at_pulling_bodies(self):
+        sb, _, _ = make()
+        earth = sb.index_of["Earth"]
+        sb.select(earth)
+        cam = sb.world[earth] + np.array([0.0, 1e6, 1e6])
+        v, _ = sb.arrow_geometry(cam)
+        tip = v[8].astype(np.float64) + cam
+        to_sun = sb.world[sb.root_index()] - sb.world[earth]
+        along = tip - sb.world[earth]
+        self.assertGreater(np.dot(along, to_sun) / np.linalg.norm(along) / np.linalg.norm(to_sun), 0.999)
+
+    def test_pull_formats_accepted(self):
+        a = sandbox.normalize_pulls({2: [1.0, 0.0, 0.0]})
+        b = sandbox.normalize_pulls([(2, [1.0, 0.0, 0.0])])
+        c = sandbox.normalize_pulls(np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]))
+        d = sandbox.normalize_pulls([{"index": 2, "accel": [1.0, 0.0, 0.0]}])
+        for out in (a, b, c, d):
+            self.assertEqual(out[0][0], 2)
+            np.testing.assert_allclose(out[0][1], [1000.0, 0.0, 0.0])
+
+    def test_rails_formats_accepted(self):
+        self.assertEqual(list(sandbox.normalize_rails([False, True, False], 3)), [False, True, False])
+        self.assertEqual(list(sandbox.normalize_rails({2}, 3)), [False, False, True])
+        self.assertEqual(list(sandbox.normalize_rails(np.array([True, False]), 3)), [True, False, False])
+
+
+class RailsTests(unittest.TestCase):
+    def test_fast_moon_goes_on_rails_and_is_reported(self):
+        sb, _, _ = make()
+        sb.time.speed_index = 8
+        sb.frame(1 / 60)
+        io = sb.index_of["Io"]
+        self.assertTrue(sb.rails[io])
+        sb.select(io)
+        self.assertIn("motion: on rails (two-body ellipse)", sb.info_lines())
+        self.assertIn("Io", sb.status_lines()[1])
+        self.assertIn("on rails: 1", sb.title_part())
+
+
+class RecordTests(unittest.TestCase):
+    def test_field_handles_dicts_objects_and_blanks(self):
+        class R:
+            name = "X"
+            gm = ""
+        self.assertEqual(sandbox.field({"name": "A"}, "name"), "A")
+        self.assertEqual(sandbox.field(R(), "name"), "X")
+        self.assertIsNone(sandbox.field(R(), "gm"))
+        self.assertIsNone(sandbox.number({"gm": "n/a"}, "gm"))
+
+    def test_clone_record_dataclass(self):
+        import dataclasses
+
+        @dataclasses.dataclass
+        class Body:
+            name: str
+            parent: str
+
+        b = sandbox.clone_record(Body("Moon", "Earth"), parent="Sun")
+        self.assertEqual((b.name, b.parent), ("Moon", "Sun"))
+
+    def test_colour_parsing(self):
+        self.assertEqual(sandbox.parse_colour("#ff0000"), (1.0, 0.0, 0.0))
+        self.assertEqual(sandbox.parse_colour([255, 0, 0]), (1.0, 0.0, 0.0))
+        self.assertEqual(sandbox.parse_colour([0.5, 0.5, 0.5]), (0.5, 0.5, 0.5))
+
+
+if __name__ == "__main__":
+    unittest.main()

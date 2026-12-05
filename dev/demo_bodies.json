@@ -1,0 +1,64 @@
+{
+  "purpose": "Dev-only test data for Member 3's sandbox harness. Not the project's data tables: those are Member 4's data/ files. The layout (circular orbits, starting angles) is a test arrangement, not a real start state.",
+  "start_epoch": "2026-12-03T00:00:00",
+  "start_epoch_source": "dev placeholder until the group agrees the start date",
+  "sources": {
+    "nssdca_sun": "NASA NSSDCA Sun Fact Sheet, nssdc.gsfc.nasa.gov/planetary/factsheet/sunfact.html, read 2026-12-05",
+    "nssdca_earth": "NASA NSSDCA Earth Fact Sheet, nssdc.gsfc.nasa.gov/planetary/factsheet/earthfact.html, read 2026-12-05",
+    "jpl_planet_phys": "JPL Planetary Physical Parameters, ssd.jpl.nasa.gov/planets/phys_par.html, read 2026-12-05",
+    "jpl_sat_phys": "JPL Planetary Satellite Physical Parameters, ssd.jpl.nasa.gov/sats/phys_par/sep.html, read 2026-12-05",
+    "jpl_sat_elem": "JPL Planetary Satellite Mean Elements, ssd.jpl.nasa.gov/sats/elem/sep.html, read 2026-12-05",
+    "jpl_approx_pos": "JPL Approximate Positions of the Planets, Table 1, ssd.jpl.nasa.gov/planets/approx_pos.html, read 2026-12-05",
+    "dev_layout": "dev test choice, not a measurement"
+  },
+  "bodies": [
+    {
+      "name": "Sun", "kind": "star", "parent": null,
+      "gm": 132712e6, "gm_source": "nssdca_sun",
+      "radius_eq": 695700.0, "radius_eq_source": "nssdca_sun",
+      "radius_polar": null, "rotation_h": null,
+      "colour": [1.0, 0.85, 0.35],
+      "orbit_km": null, "phase_deg": null
+    },
+    {
+      "name": "Earth", "kind": "planet", "parent": "Sun",
+      "gm": 398600.436, "gm_source": "jpl_sat_phys",
+      "radius_eq": 6378.1366, "radius_eq_source": "jpl_planet_phys",
+      "radius_polar": 6356.752, "radius_polar_source": "nssdca_earth",
+      "rotation_h": 23.93447232, "rotation_h_source": "jpl_planet_phys (0.99726968 d x 24)",
+      "colour": [0.35, 0.6, 1.0],
+      "orbit_au": 1.00000261, "orbit_source": "jpl_approx_pos (EM Bary a)", "phase_deg": 0.0
+    },
+    {
+      "name": "Moon", "kind": "moon", "parent": "Earth",
+      "gm": 4902.800, "gm_source": "jpl_sat_phys",
+      "radius_eq": 1737.4, "radius_eq_source": "jpl_sat_phys (mean radius)",
+      "radius_polar": null, "rotation_h": null,
+      "colour": [0.8, 0.8, 0.78],
+      "orbit_km": 384400.0, "orbit_source": "jpl_sat_elem", "phase_deg": 0.0
+    },
+    {
+      "name": "Jupiter", "kind": "planet", "parent": "Sun",
+      "gm": 126686531.9, "gm_source": "jpl_sat_phys",
+      "radius_eq": 71492.0, "radius_eq_source": "jpl_planet_phys",
+      "radius_polar": null,
+      "rotation_h": 9.92496, "rotation_h_source": "jpl_planet_phys (0.41354 d x 24)",
+      "colour": [0.9, 0.7, 0.5],
+      "orbit_au": 5.20288700, "orbit_source": "jpl_approx_pos", "phase_deg": 120.0
+    },
+    {
+      "name": "Io", "kind": "moon", "parent": "Jupiter",
+      "gm": 5959.91547, "gm_source": "jpl_sat_phys",
+      "radius_eq": 1821.49, "radius_eq_source": "jpl_sat_phys (mean radius)",
+      "radius_polar": null, "rotation_h": null,
+      "colour": [1.0, 0.9, 0.4],
+      "orbit_km": 421800.0, "orbit_source": "jpl_sat_elem", "phase_deg": 0.0
+    },
+    {
+      "name": "Test particle", "kind": "asteroid", "parent": "Sun",
+      "gm": null, "radius_eq": null, "radius_polar": null, "rotation_h": null,
+      "colour": [0.7, 0.9, 0.7],
+      "orbit_au": 2.5, "orbit_source": "dev_layout", "phase_deg": 200.0
+    }
+  ]
+}
