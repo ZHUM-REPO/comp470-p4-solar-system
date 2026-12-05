@@ -58,6 +58,9 @@ STAR_START_AU = 150.0
 STAR_OFFSET_AU = 20.0
 STAR_SPEED_KM_S = 25.0
 NEW_PLANET_ORBIT_AU = 3.0
+PRESET_SPACING_DEG = 137.50776
+PRESET_CLEARANCE_KM = 1e6
+PRESET_TRIES = 64
 PRESET_SOURCE = "scenario choices for the sandbox, not measurements; GM, radius and rotation are copied from the loaded template record"
 
 PRESETS = {
@@ -590,7 +593,7 @@ class Sandbox:
             k += 1
         return f"{base} {k}"
 
-    def preset_state(self, key, gm_parent, gm_new):
+    def preset_state(self, key, gm_parent, gm_new, turn=0):
         if key == "star":
             pos = np.array([-STAR_START_AU * AU_KM, STAR_OFFSET_AU * AU_KM, 0.0])
             vel = np.array([STAR_SPEED_KM_S, 0.0, 0.0])
@@ -599,7 +602,20 @@ class Sandbox:
             v = math.sqrt((gm_parent + gm_new) / r)
             pos = np.array([r, 0.0, 0.0])
             vel = np.array([0.0, v, 0.0])
-        return ecliptic_to_world(pos), ecliptic_to_world(vel)
+        a = math.radians(PRESET_SPACING_DEG * turn)
+        c, s = math.cos(a), math.sin(a)
+        spin = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+        return ecliptic_to_world(spin @ pos), ecliptic_to_world(spin @ vel)
+
+    def clear_start(self, root, key, gm_parent, gm_new, base):
+        first = sum(1 for n in self.names if n == base or n.startswith(base + " "))
+        for turn in range(first, first + PRESET_TRIES):
+            state = self.preset_state(key, gm_parent, gm_new, turn)
+            where = self.world[root] + state[0]
+            gap = np.linalg.norm(self.world - where, axis=1)
+            if len(gap) == 0 or gap.min() > PRESET_CLEARANCE_KM:
+                return state
+        return None
 
     def add_preset(self, key):
         preset = PRESETS[key]
@@ -615,7 +631,10 @@ class Sandbox:
         name = self.unique_name(preset["name"])
         record = clone_record(self.records[t], name=name, kind=preset["kind"], parent=self.names[root],
                               colour=preset["colour"])
-        state = self.preset_state(key, self.current_gm(root) or 0.0, gm_new)
+        state = self.clear_start(root, key, self.current_gm(root) or 0.0, gm_new, preset["name"])
+        if state is None:
+            self.say(f"cannot add: no free starting point for {preset['label']}")
+            return False
         result = self.physics.add_body(record, state)
         index = int(result) if isinstance(result, (int, np.integer)) else len(self.records)
         self.records.insert(index, record)

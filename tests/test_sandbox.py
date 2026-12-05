@@ -226,6 +226,21 @@ class AddDeleteTests(unittest.TestCase):
         star = sb.records[sb.index_of["Visitor star"]]
         self.assertEqual(star["gm"], sb.records[sb.root_index()]["gm"])
 
+    def test_repeated_presets_never_overlap(self):
+        sb, physics, events = make()
+        for _ in range(3):
+            sb.add_preset("jupiter")
+            sb.add_preset("star")
+        starts = [e["state"][0] for e in events if e["type"] == "added"]
+        for a in range(len(starts)):
+            for b in range(a + 1, len(starts)):
+                self.assertGreater(np.linalg.norm(starts[a] - starts[b]), sandbox.PRESET_CLEARANCE_KM)
+        for _ in range(10):
+            sb.frame(1 / 60)
+        self.assertTrue(np.all(np.isfinite(physics.local_positions())))
+        r = [np.linalg.norm(e["state"][0]) for e in events if e["name"].startswith("Jupiter-mass")]
+        np.testing.assert_allclose(r, 3.0 * AU_KM)
+
     def test_ecliptic_to_world_axes(self):
         np.testing.assert_array_equal(sandbox.ecliptic_to_world([1.0, 2.0, 3.0]), [1.0, 3.0, -2.0])
         x, y, z = (sandbox.ecliptic_to_world(v) for v in np.identity(3))

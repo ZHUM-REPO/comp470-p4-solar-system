@@ -23,7 +23,7 @@ Delete removes the selected body through `remove_body`. Its moons move to its pa
 - **F1, Sun-mass star:** starts 150 AU from the Sun with a 20 AU sideways offset, moving at 25 km/s. In the harness it came closest to the Sun, 17.7 AU (between the orbits of Saturn and Uranus), 28 years after it was added.
 - **F2, Jupiter-mass planet:** starts at 3 AU on a circular, prograde orbit with speed *v = √(G(M_☉ + m)/r)*.
 
-The start positions are converted from ecliptic to world axes with *world (x, y, z) = ecliptic (x, z, −y)*, the shared convention.
+Adding the same preset again starts the new body 137.5° further round the Sun, and a start within 10⁶ km of an existing body is refused. Without this, two bodies placed at the same point have zero distance between them, and the gravity sum divides by zero; testing against the real physics found this. The start positions are converted from ecliptic to world axes with *world (x, y, z) = ecliptic (x, z, −y)*, the shared convention.
 
 ## Gravity arrows and values
 
@@ -55,7 +55,7 @@ The text is drawn without any GUI library. Pillow renders each character once in
 
 ## Testing
 
-Before the merge, this part was tested against a stand-in physics engine that follows the agreed interface (leapfrog N-body with simple rails), using a six-body data set where every value has a source. There are 52 automated tests (`python -m unittest discover -s tests`). They cover:
+Before the merge, this part was tested against a stand-in physics engine that follows the agreed interface (leapfrog N-body with simple rails), using a six-body data set where every value has a source. There are 53 automated tests (`python -m unittest discover -s tests`). They cover:
 
 - time speed limits, pause, reverse and frame-time capping
 - picking, including bodies behind the camera and drags
@@ -69,6 +69,8 @@ Before the merge, this part was tested against a stand-in physics engine that fo
 - the project rules: no comments or docstrings, every file logs, only the allowed libraries
 
 The windowed demo was also run under a virtual display.
+
+After Member 2's `physics.py` was ready, the same tests were run against it in place of the stand-in (all passed, using Member 2's `checks/check_with_sandbox.py`). The sandbox was also run with it for 3000 frames of random key presses: deleting Earth and the Moon, adding up to 40 bodies, changing masses, and running time up to 10 years per second in both directions. The sandbox and the physics always listed the same bodies in the same order with the same parents. Every position stayed finite, the slowest frame took 5.2 ms, and 20 simulated years forwards then backwards returned every body to within 20 m of its start.
 
 ## Limitations
 

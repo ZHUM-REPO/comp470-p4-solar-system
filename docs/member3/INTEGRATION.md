@@ -47,7 +47,9 @@ Other things the sandbox gives the rest of the program:
 - `sb.rails`: one bool per body (on rails or not)
 - `sb.records`: the body list, kept in the same order as the physics
 
-## Conventions the code assumes (please confirm)
+## Conventions the code assumes
+
+Member 2 confirmed conventions 1–5 and 10 on 2026-12-05 and added `local_velocities()`. Member 3's tests pass against `physics.Physics` (`python -m checks.check_with_sandbox <member 3 folder>` on Member 2's branch).
 
 | # | Assumption | Where to change it if we agree on something else |
 |---|---|---|
