@@ -27,5 +27,5 @@ What is on screen:
 - **Info panel (top left):** the selected body's name, parent, mass, GM, size, rotation period, speed and distance relative to its parent, whether it moves by N-body gravity or "on rails", and the pull of every massive body on it, strongest first. Forces are in newtons. A massless body (no published mass) shows accelerations in m/s² instead.
 - **Status bar (bottom left):** simulated date (TDB), time speed and direction, how many bodies are on rails, and the trail and arrow settings.
 - **Arrows:** one arrow per massive body pulling on the selected body, coloured like that body. Arrow length is on a log scale: each tenfold weaker pull draws the arrow 10% of the longest arrow shorter.
-- **Labels:** names of the selected body's system (the body, its parent, its moons and, if there are 12 or fewer, its siblings).
+- **Labels:** names of the selected body's system: the body, its parent, its 12 largest moons and, if there are 12 or fewer, its siblings.
 - **Window title:** date, speed, selected body and the on-rails count, followed by ZZ's depth-step readout.

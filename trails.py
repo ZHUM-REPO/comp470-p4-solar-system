@@ -1,6 +1,4 @@
 import logging
-from collections import deque
-
 import numpy as np
 
 log = logging.getLogger(__name__)
@@ -38,8 +36,32 @@ void main() {
 class Trail:
     def __init__(self, parent, max_points):
         self.parent = parent
-        self.points = deque(maxlen=max_points)
+        self.buf = np.empty((max_points, 3), dtype=np.float64)
+        self.start = 0
+        self.count = 0
         self.too_fast = False
+
+    def append(self, point):
+        size = len(self.buf)
+        self.buf[(self.start + self.count) % size] = point
+        if self.count < size:
+            self.count += 1
+        else:
+            self.start = (self.start + 1) % size
+
+    def reset(self, point):
+        self.start = 0
+        self.count = 0
+        self.append(point)
+
+    def last(self):
+        return self.buf[(self.start + self.count - 1) % len(self.buf)]
+
+    def ordered(self):
+        end = self.start + self.count
+        if end <= len(self.buf):
+            return self.buf[self.start:end]
+        return np.concatenate([self.buf[self.start:], self.buf[:end - len(self.buf)]])
 
 
 class TrailStore:
@@ -53,31 +75,41 @@ class TrailStore:
 
     def update(self, names, parent_names, local_positions):
         local = np.asarray(local_positions, dtype=np.float64)
+        n = len(names)
+        lasts = np.zeros((n, 3))
+        known = np.zeros(n, dtype=bool)
+        found = []
         for i, name in enumerate(names):
             parent = parent_names[i]
             if parent is None:
+                found.append(None)
                 continue
-            rel = local[i]
             trail = self.trails.get(name)
             if trail is None or trail.parent != parent:
                 trail = Trail(parent, self.max_points)
-                trail.points.append(rel.copy())
+                trail.append(local[i])
                 self.trails[name] = trail
+                found.append(None)
                 continue
-            last = trail.points[-1]
-            r = float(np.linalg.norm(rel))
-            if r <= 0.0:
-                continue
-            step = float(np.linalg.norm(rel - last)) / r
-            if step > self.max_step:
-                if not trail.too_fast:
-                    log.info("trail of %s reset: it moved %.2f of its distance in one frame", name, step)
-                trail.points.clear()
-                trail.points.append(rel.copy())
-                trail.too_fast = True
-            elif step >= self.min_step:
-                trail.points.append(rel.copy())
-                trail.too_fast = False
+            lasts[i] = trail.last()
+            known[i] = True
+            found.append(trail)
+        idx = np.nonzero(known)[0]
+        if len(idx) == 0:
+            return
+        rel = local[idx]
+        r = np.linalg.norm(rel, axis=1)
+        step = np.linalg.norm(rel - lasts[idx], axis=1) / np.where(r > 0.0, r, np.inf)
+        for k in idx[step > self.max_step]:
+            trail = found[k]
+            if not trail.too_fast:
+                log.info("trail of %s reset: it moved too far in one frame", names[k])
+            trail.reset(local[k])
+            trail.too_fast = True
+        for k in idx[(step >= self.min_step) & (step <= self.max_step)]:
+            trail = found[k]
+            trail.append(local[k])
+            trail.too_fast = False
 
     def forget(self, name):
         if self.trails.pop(name, None) is not None:
@@ -91,35 +123,54 @@ class TrailStore:
         trail = self.trails.get(name)
         if trail is None:
             return np.zeros((0, 3))
-        return np.array(trail.points, dtype=np.float64).reshape(-1, 3)
+        return trail.ordered()
 
     def is_too_fast(self, name):
         trail = self.trails.get(name)
         return bool(trail is not None and trail.too_fast)
 
 
-def trail_segments(rel_points, parent_world, current_rel, camera, colour, alpha=TRAIL_ALPHA):
-    pts = np.asarray(rel_points, dtype=np.float64).reshape(-1, 3)
-    if current_rel is not None:
-        pts = np.vstack([pts, np.asarray(current_rel, dtype=np.float64).reshape(1, 3)])
-    if len(pts) < 2:
-        return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 4), dtype=np.float32)
-    offset = np.asarray(parent_world, dtype=np.float64) - np.asarray(camera, dtype=np.float64)
-    world = pts + offset
-    n = len(world)
-    fade = np.linspace(0.0, 1.0, n) ** 1.5 * alpha
-    starts = world[:-1]
-    ends = world[1:]
-    verts = np.empty((2 * (n - 1), 3), dtype=np.float64)
-    verts[0::2] = starts
-    verts[1::2] = ends
-    a = np.empty(2 * (n - 1))
-    a[0::2] = fade[:-1]
-    a[1::2] = fade[1:]
-    cols = np.empty((2 * (n - 1), 4), dtype=np.float32)
-    cols[:, :3] = np.asarray(colour, dtype=np.float32)[:3]
-    cols[:, 3] = a
+def batch_segments(entries, camera, alpha=TRAIL_ALPHA):
+    parts, offsets, colours, lengths = [], [], [], []
+    camera = np.asarray(camera, dtype=np.float64)
+    for rel_points, parent_world, current_rel, colour in entries:
+        pts = np.asarray(rel_points, dtype=np.float64).reshape(-1, 3)
+        count = len(pts)
+        parts.append(pts)
+        if current_rel is not None:
+            parts.append(np.asarray(current_rel, dtype=np.float64).reshape(1, 3))
+            count += 1
+        if count == 0:
+            continue
+        offsets.append(np.asarray(parent_world, dtype=np.float64) - camera)
+        colours.append(np.asarray(colour, dtype=np.float32)[:3])
+        lengths.append(count)
+    empty = (np.zeros((0, 3), dtype=np.float32), np.zeros((0, 4), dtype=np.float32))
+    if not lengths:
+        return empty
+    lengths = np.asarray(lengths)
+    points = np.concatenate(parts) + np.repeat(np.asarray(offsets), lengths, axis=0)
+    first = np.cumsum(lengths) - lengths
+    position = np.arange(len(points)) - np.repeat(first, lengths)
+    last = np.repeat(lengths - 1, lengths)
+    fade = (position / np.maximum(last, 1)) ** 1.5 * alpha
+    seg = np.nonzero(position < last)[0]
+    if len(seg) == 0:
+        return empty
+    verts = np.empty((2 * len(seg), 3), dtype=np.float64)
+    verts[0::2] = points[seg]
+    verts[1::2] = points[seg + 1]
+    cols = np.empty((2 * len(seg), 4), dtype=np.float32)
+    rgb = np.repeat(np.asarray(colours), lengths, axis=0)[seg]
+    cols[0::2, :3] = rgb
+    cols[1::2, :3] = rgb
+    cols[0::2, 3] = fade[seg]
+    cols[1::2, 3] = fade[seg + 1]
     return verts.astype(np.float32), cols
+
+
+def trail_segments(rel_points, parent_world, current_rel, camera, colour, alpha=TRAIL_ALPHA):
+    return batch_segments([(rel_points, parent_world, current_rel, colour)], camera, alpha)
 
 
 class LineRenderer:

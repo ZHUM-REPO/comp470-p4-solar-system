@@ -88,6 +88,24 @@ class TrailTests(unittest.TestCase):
         self.assertAlmostEqual(float(c[0, 3]), 0.0)
 
 
+    def test_batch_equals_single_trails(self):
+        a = (np.array([[1.0, 0, 0], [0, 0, 1.0]]), np.array([5.0, 0, 0]), np.array([-1.0, 0, 0]), (1, 0, 0))
+        b = (np.array([[0, 2.0, 0], [2.0, 0, 0], [0, 0, 2.0]]), np.zeros(3), np.array([0, 0, -2.0]), (0, 1, 0))
+        cam = np.array([1.0, 1.0, 1.0])
+        v, c = trails.batch_segments([a, b], cam)
+        va, ca = trails.trail_segments(*a[:3], cam, a[3])
+        vb, cb = trails.trail_segments(*b[:3], cam, b[3])
+        np.testing.assert_allclose(v, np.vstack([va, vb]))
+        np.testing.assert_allclose(c, np.vstack([ca, cb]))
+
+    def test_ring_buffer_keeps_order(self):
+        t = trails.Trail("S", 4)
+        for k in range(10):
+            t.append(np.array([float(k), 0.0, 0.0]))
+        np.testing.assert_array_equal(t.ordered()[:, 0], [6.0, 7.0, 8.0, 9.0])
+        np.testing.assert_array_equal(t.last(), [9.0, 0.0, 0.0])
+
+
 class FormatTests(unittest.TestCase):
     def test_sci(self):
         self.assertEqual(hud.sci(5.9722e24), "5.972×10²⁴")
@@ -180,7 +198,7 @@ class ProjectRuleTests(unittest.TestCase):
             self.assertIn("log = logging.getLogger(__name__)", text, name)
 
     def test_only_allowed_imports(self):
-        allowed = {"glfw", "moderngl", "OpenGL", "numpy", "PIL", "sandbox", "trails", "hud", "dev"}
+        allowed = {"glfw", "moderngl", "OpenGL", "numpy", "PIL", "sandbox", "trails", "hud", "dev", "bodies", "physics", "kepler"}
         stdlib = set(sys.stdlib_module_names)
         for path in self.py_files():
             tree = ast.parse(path.read_text(encoding="utf-8"))

@@ -43,7 +43,7 @@ To check the numbers, the Sun's force on Earth from the panel (3.5415 × 10²² 
 
 ## Orbit trails
 
-Each body keeps up to 360 past positions **relative to its parent**. At draw time they are added to the parent's current world position, so a moon's trail circles its planet instead of smearing along the planet's orbit. A new point is stored when the body has moved at least 2% of its distance from its parent since the last point, which gives about 2π/0.02 ≈ 314 points per circular orbit at any time speed. A body that moves more than half its distance in one frame (a fast moon at high speed) gets its trail cleared instead of drawing straight chords across the orbit. Older points fade out, with opacity growing as (age fraction)^1.5. Trails are depth-tested, so planets hide them, but they write no depth. T cycles through off, the selected system, and all bodies.
+Each body keeps up to 360 past positions **relative to its parent**. At draw time they are added to the parent's current world position, so a moon's trail circles its planet instead of smearing along the planet's orbit. A new point is stored when the body has moved at least 2% of its distance from its parent since the last point, which gives about 2π/0.02 ≈ 314 points per circular orbit at any time speed. A body that moves more than half its distance in one frame (a fast moon at high speed) gets its trail cleared instead of drawing straight chords across the orbit. Older points fade out, with opacity growing as (age fraction)^1.5. Each trail is a fixed-size ring buffer, and every frame all visible trails are turned into line segments in one batch of numpy operations. The first version built each trail separately; with all 474 bodies that took most of the frame, and batching cut the sandbox's time per frame roughly in half. Trails are depth-tested, so planets hide them, but they write no depth. T cycles through off, the selected system, and all bodies.
 
 ## Info panel and on-rails display
 
@@ -55,7 +55,7 @@ The text is drawn without any GUI library. Pillow renders each character once in
 
 ## Testing
 
-Before the merge, this part was tested against a stand-in physics engine that follows the agreed interface (leapfrog N-body with simple rails), using a six-body data set where every value has a source. There are 53 automated tests (`python -m unittest discover -s tests`). They cover:
+Before the merge, this part was tested against a stand-in physics engine that follows the agreed interface (leapfrog N-body with simple rails), using a six-body data set where every value has a source. There are 56 automated tests (`python -m unittest discover -s tests`). They cover:
 
 - time speed limits, pause, reverse and frame-time capping
 - picking, including bodies behind the camera and drags
@@ -72,8 +72,10 @@ The windowed demo was also run under a virtual display.
 
 After Member 2's `physics.py` was ready, the same tests were run against it in place of the stand-in (all passed, using Member 2's `checks/check_with_sandbox.py`). The sandbox was also run with it for 3000 frames of random key presses: deleting Earth and the Moon, adding up to 40 bodies, changing masses, and running time up to 10 years per second in both directions. The sandbox and the physics always listed the same bodies in the same order with the same parents. Every position stayed finite, the slowest frame took 5.2 ms, and 20 simulated years forwards then backwards returned every body to within 20 m of its start.
 
+Finally, the sandbox was run with Member 4's full catalogue (`bodies.load_bodies()`, 474 bodies) and Member 2's physics, using `START_EPOCH` (2025-01-01 00:00 TDB). The info panel opened without errors for all 474 bodies. With Saturn selected, a whole frame (physics plus all sandbox work, without drawing) took a median of 4–5 ms at 1 day per second and at most about 12 ms at 1 year per second on the test machine. Member 4's `data/check_tables.py` also runs this combination and passes.
+
 ## Limitations
 
 - An arrow's length shows the strength of a pull and its direction, not the distance to the body.
-- Sibling labels are shown only when there are 12 or fewer, so Saturn's many moons are not all labelled.
+- Labels show only a planet's 12 largest moons, and siblings only when there are 12 or fewer, so most of Saturn's 292 catalogued moons are not labelled. Their trails and arrows are still drawn.
 - When no velocity is available from the physics, speed comes from the last frame's movement and is not shown for bodies moving more than about 20° per frame.

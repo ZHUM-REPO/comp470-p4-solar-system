@@ -89,6 +89,7 @@ ARROW_WIDTH = 0.012
 PICK_RADIUS_PX = 14.0
 CLICK_SLOP_PX = 4.0
 MAX_SIBLING_LABELS = 12
+MAX_CHILD_LABELS = 12
 MESSAGE_SECONDS = 4.0
 CONSOLE_PERIOD_S = 2.0
 FAST_STEP = 0.35
@@ -429,6 +430,8 @@ class Sandbox:
             if p >= 0:
                 self.children[p].append(i)
         self.kinds = [str(field(r, "kind", "")) for r in self.records]
+        size = [(number(r, "radius_eq") or 0.0, number(r, "gm") or 0.0) for r in self.records]
+        self.big_children = [sorted(c, key=lambda j: size[j], reverse=True)[:MAX_CHILD_LABELS] for c in self.children]
         self.colours = [parse_colour(field(r, "colour")) for r in self.records]
         depth = np.full(len(self.records), -1, dtype=int)
         for i in range(len(self.records)):
@@ -525,11 +528,11 @@ class Sandbox:
         if p >= 0:
             self.select(p, "parent")
 
-    def system_indices(self, i=None):
+    def system_indices(self, i=None, labels=False):
         i = self.selected if i is None else i
         out = [i]
         p = int(self.parent_idx[i])
-        out.extend(self.children[i])
+        out.extend(self.big_children[i] if labels else self.children[i])
         if p >= 0:
             out.append(p)
             siblings = [s for s in self.children[p] if s != i]
@@ -813,19 +816,12 @@ class Sandbox:
         if self.trail_mode == 0:
             return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 4), dtype=np.float32)
         idx = self.system_indices() if self.trail_mode == 1 else range(len(self.records))
-        verts, cols = [], []
+        entries = []
         for i in idx:
             p = int(self.parent_idx[i])
-            if p < 0:
-                continue
-            v, c = trails.trail_segments(self.trails.points_of(self.names[i]), self.world[p], self.local[i], cam,
-                                         self.colours[i])
-            if len(v):
-                verts.append(v)
-                cols.append(c)
-        if not verts:
-            return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 4), dtype=np.float32)
-        return np.vstack(verts), np.vstack(cols)
+            if p >= 0:
+                entries.append((self.trails.points_of(self.names[i]), self.world[p], self.local[i], self.colours[i]))
+        return trails.batch_segments(entries, cam)
 
     def arrow_geometry(self, cam):
         i = self.selected
@@ -849,7 +845,7 @@ class Sandbox:
         return np.vstack(verts), np.vstack(cols)
 
     def labels(self, cam, vp):
-        idx = self.system_indices()
+        idx = self.system_indices(labels=True)
         xy, front = project(self.world[idx] - cam, vp, *self.fb_size)
         out = []
         for k, j in enumerate(idx):

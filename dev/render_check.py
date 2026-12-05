@@ -41,7 +41,7 @@ def main():
     ctx = moderngl.create_context(standalone=True, backend="egl")
     fbo = ctx.simple_framebuffer((WIDTH, HEIGHT))
     renderer = DevRenderer(ctx)
-    sb = build_sandbox()
+    sb = build_sandbox(real=False)
     camera = OrbitCamera()
 
     sb.select(sb.index_of["Earth"])

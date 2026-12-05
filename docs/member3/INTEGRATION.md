@@ -58,9 +58,9 @@ Member 2 confirmed conventions 1–5 and 10 on 2026-12-05 and added `local_veloc
 | 3 | `remove_body(i)` moves body `i`'s children to its parent, and later indices move down by one (like `list.pop`). | `Sandbox.delete_selected` |
 | 4 | `on_rails()` returns one bool per body, or a set or list of indices. | `normalize_rails` |
 | 5 | `set_gm(i, gm)` takes GM in km³/s². | `Sandbox.scale_mass` |
-| 6 | Record fields are `name, kind, parent, gm, radius_eq, radius_polar, rotation_h, colour`. Records can be dicts, dataclasses or plain objects. `parent` is the parent's name (an index also works). | `FIELDS` at the top of `sandbox.py` |
+| 6 | Record fields (Member 4's `bodies.load_bodies()` uses exactly these) are `name, kind, parent, gm, radius_eq, radius_polar, rotation_h, colour`. Records can be dicts, dataclasses or plain objects. `parent` is the parent's name (an index also works). | `FIELDS` at the top of `sandbox.py` |
 | 7 | `view` and `proj` are numpy 4×4 float64 matrices for column vectors (`clip = proj @ view @ p`), and `view` includes the camera translation in km. The sandbox removes the translation itself and uploads camera-relative float32, like `render.py`. | `relative_vp` and `camera_from_view` |
-| 8 | `START_EPOCH` is a `datetime` (or ISO text) in TDB. | `TimeControl` |
+| 8 | `START_EPOCH` is a `datetime` (or ISO text) in TDB. Pass `bodies.START_EPOCH`, not `bodies.START_DATE`, whose " TDB" ending is not ISO text. | `TimeControl` |
 | 9 | Keys G, Z, `[` and `]` belong to ZZ, so the sandbox does not use them. | `KEYS` at the top of `sandbox.py` |
 | 10 | If the physics can give velocities, `physics.local_velocities()` (optional) makes the speed readout exact. Without it, speed comes from the position change over the last frame, and the panel says "too fast to read" when a body moved more than about 20° in one frame. | `Sandbox.refresh` |
 

@@ -192,7 +192,17 @@ class DevRenderer:
         self.dot_vao.render(mgl.POINTS, vertices=len(data))
 
 
-def build_sandbox():
+def build_sandbox(real=True):
+    if real:
+        try:
+            from bodies import START_EPOCH, load_bodies
+            from physics import Physics
+        except ImportError:
+            log.info("bodies.py or physics.py not found; using the stand-in physics and demo data")
+        else:
+            records, states = load_bodies()
+            log.info("using Member 4's data and Member 2's physics (%d bodies)", len(records))
+            return Sandbox(Physics(records, states), records, START_EPOCH)
     records, states, epoch = load_demo()
     physics = FakePhysics(records, states)
     return Sandbox(physics, records, epoch)

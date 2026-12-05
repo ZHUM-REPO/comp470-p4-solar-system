@@ -14,7 +14,7 @@
   - log-scale gravity arrows
 - `trails.py`: fading trails kept relative to each body's parent, and the line/triangle shader.
 - `hud.py`: info panel drawn with a Pillow glyph atlas and its own shader. If it cannot start, the information goes to the title bar and console.
-- `tests/`: 53 tests, including the project rules (no comments or docstrings, logging in every file, only the allowed libraries).
+- `tests/`: 56 tests, including the project rules (no comments or docstrings, logging in every file, only the allowed libraries).
 - `dev/`: stand-in physics with the agreed interface and a sourced 6-body data set, so this part runs before the merge.
 - `docs/member3/`: controls list for the README, report section with figures, integration notes.
 

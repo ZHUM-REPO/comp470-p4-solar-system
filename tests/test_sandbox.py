@@ -116,6 +116,22 @@ class SelectionTests(unittest.TestCase):
         names = {sb.names[j] for j in sb.system_indices(sb.index_of["Io"])}
         self.assertEqual(names, {"Io", "Jupiter"})
 
+    def test_labels_show_only_the_largest_moons(self):
+        records = [{"name": "Sun", "kind": "star", "parent": None, "gm": 1.3e11, "radius_eq": 7e5},
+                   {"name": "Big", "kind": "planet", "parent": "Sun", "gm": 3.8e7, "radius_eq": 6e4}]
+        states = [(np.zeros(3), np.zeros(3)), (np.array([1.4e9, 0.0, 0.0]), np.array([0.0, 0.0, -9.7]))]
+        for k in range(30):
+            records.append({"name": f"m{k}", "kind": "moon", "parent": "Big", "gm": None, "radius_eq": float(k + 1)})
+            r = 2e5 + 1e4 * k
+            states.append((np.array([r, 0.0, 0.0]), np.array([0.0, 0.0, -math.sqrt(3.8e7 / r)])))
+        sb = Sandbox(FakePhysics(records, states), records, "2025-01-01T00:00:00")
+        sb.select(sb.index_of["Big"])
+        labelled = [sb.names[j] for j in sb.system_indices(labels=True)]
+        self.assertEqual(len([n for n in labelled if n.startswith("m")]), sandbox.MAX_CHILD_LABELS)
+        self.assertIn("m29", labelled)
+        self.assertNotIn("m0", labelled)
+        self.assertEqual(len(sb.system_indices()), 32)
+
     def test_click_picks_nearest_dot(self):
         sb, _, _ = make()
         earth = sb.index_of["Earth"]
