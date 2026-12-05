@@ -1,12 +1,12 @@
 # Physics checks (Member 2: Yazan)
 
-Run 2026-12-05 12:25 UTC with `python -m checks.run_all` on Python 3.13.18, numpy 2.5.5. Inputs: `checks/check_data.json` (every value with its source and read date).
+Run 2026-12-05 18:07 UTC with `python -m checks.run_all` on Python 3.13.18, numpy 2.5.5. Inputs: `checks/check_data.json` (every value with its source and read date).
 
 | Check | Result | Time |
 |---|---|---|
 | Kepler solver | pass | 1 s |
-| Orbital periods | pass | 29 s |
-| Energy and time reversal | pass | 17 s |
+| Orbital periods | pass | 31 s |
+| Energy and time reversal | pass | 52 s |
 | Rails | pass | 0 s |
 | Interface | pass | 0 s |
 | Member 3's sandbox tests | pass | 0 s |
@@ -63,7 +63,20 @@ Time reversal: run forward in frames of the given speed at 60 frames per second,
 | 1 year/s | 10 years | 600 | none | 3.42e-04 (Mercury) | yes |
 | 10 years/s | 10 years | 60 | Mercury, Moon | 5.99e-02 (Mercury) | yes |
 
-Pass: every body back within 1 km. Leapfrog and the two-body ellipse are both time-reversible, so the only error left is floating-point rounding.
+Pass: every body back within 1 km. Leapfrog and the two-body ellipse are both time-reversible, so at a constant speed the only error left is floating-point rounding.
+
+#### Reversal after a speed change
+
+A body goes on rails below 100 sub-steps per orbit and comes back only once it would get at least 120. In between it keeps the mode it already has, which stops it flickering, but it also means the mode depends on what happened before. Test: the Moon at 110 sub-steps per orbit for 2 orbits, then 10 frames at 50 (on rails), then the same frames in reverse order and backwards in time.
+
+| Run | Slow stretch forward | Slow stretch backward | Moon's return error (km) |
+|---|---|---|---|
+| Constant speed | N-body | N-body | 8.77e-08 |
+| Speed raised, then lowered | N-body | rails | 34,369 |
+
+With the speed raised in between, the Moon is still on rails when the slow stretch is run backwards, so it follows the two-body ellipse instead of the N-body path it took forwards, and it does not come back to its start. This is information, not pass/fail: it is the cost of the margin that stops flicker.
+
+The same effect in the full catalogue from `bodies.py` (474 bodies): 30 days at 1 day/s, 10 years at 1 year/s, then all of it backwards. The median body comes back within 0.35 km; the worst is Io, 51,146 km off. Bodies inside the margin at 1 day/s and 60 frames per second (sub-steps per orbit at the start): Io (106), Tethys (114), Telesto (114), Calypso (113). After the fast stretch they stay on rails for the slow stretch backwards.
 
 ### Rails
 
@@ -102,9 +115,9 @@ A test system of the Sun, 8 planets and the Moon plus 40 massive and 200 massles
 
 | Speed | Sub-steps per frame | Physics ms per frame | On rails |
 |---|---|---|---|
-| 1 day/s | 1 | 2.3 | 18 of 250 |
-| 30 days/s | 12 | 5.0 | 32 of 250 |
-| 1 year/s | 32 | 8.5 | 80 of 250 |
-| 10 years/s | 32 | 6.8 | 211 of 250 |
+| 1 day/s | 1 | 2.7 | 18 of 250 |
+| 30 days/s | 12 | 6.8 | 32 of 250 |
+| 1 year/s | 32 | 10.0 | 80 of 250 |
+| 10 years/s | 32 | 8.7 | 211 of 250 |
 
 The frame budget at 60 fps is 16.7 ms for everything, drawing included. Measured on the machine that ran the checks; these are information, not pass/fail.
