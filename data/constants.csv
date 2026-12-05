@@ -1,0 +1,6 @@
+name,value,unit,source
+obliquity_j2000,84381.448,arcsec,"HORIZONS: vector output notes, 'IAU76 obliquity of 84381.448 arcseconds wrt ICRF X-Y plane' (angle between the ecliptic of J2000 used for every state and the ICRF equator); read 2026-12-05"
+j2000_jd_tdb,2451545.0,day,"JPL-APPROX: T = (Teph - 2451545.0)/36525, the Julian date of J2000.0 = 2000-01-01.5 TDB, used to date the mean elements; read 2026-12-05"
+julian_century_days,36525,day,JPL-APPROX: T = (Teph - 2451545.0)/36525; one hundredth of it (365.25 days) turns the node precession periods in years into days; read 2026-12-05
+day_s,86400,s,"HORIZONS: states are dated in Julian days of TDB, which 'runs at a uniform rate of one SI second per second'; a day is 86400 s, the same value as Member 2's day_s that ZZ is asked to approve; read 2026-12-05"
+start_epoch_jd_tdb,2460676.5,day,"agreed start date 2025-01-01 00:00:00 TDB (group decision, 2026-12-05); the JD is the one Horizons prints for this date"
