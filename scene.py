@@ -17,6 +17,7 @@ STAR_SURFACE = (1.0, 1.0, 1.0)
 DISPLAY_GAMMA = 2.2
 SIZE_TOLERANCE = 0.01
 EXTENT_TOLERANCE = 0.10
+LOCK_MIN_SINE = 1e-6
 
 
 def pole_direction(ra_deg, dec_deg):
@@ -117,9 +118,11 @@ class Body:
                 log.warning("%s: radius %.6g km given, but its shape model's catalogue entry says %.6g km; using the "
                             "given radius", name, self.radius_eq, catalogue)
             self.radius_pol = self.radius_mid = self.radius_eq
+        self.locked = kind == "moon" and self.texture is not None
         self.parent = None
         self.children = []
         self.local = np.zeros(3)
+        self.local_vel = np.zeros(3)
         self.world = np.zeros(3)
 
     @classmethod
@@ -154,7 +157,26 @@ class Body:
     def has_size(self):
         return self.radius_eq is not None
 
+    def lock_frame(self):
+        if not self.locked or self.parent is None or self.parent.kind != "planet":
+            return None
+        distance = float(np.linalg.norm(self.local))
+        speed = float(np.linalg.norm(self.local_vel))
+        normal = np.cross(self.local, self.local_vel)
+        size = float(np.linalg.norm(normal))
+        if distance == 0.0 or speed == 0.0 or size <= LOCK_MIN_SINE * distance * speed:
+            return None
+        north = normal / size
+        if north @ UP < 0.0:
+            north = -north
+        toward = -self.local / distance
+        toward = toward - (toward @ north) * north
+        return toward / np.linalg.norm(toward), north
+
     def axis(self):
+        frame = self.lock_frame()
+        if frame is not None:
+            return frame[1]
         if self.pole is not None:
             return self.pole
         return (rotate((1.0, 0.0, 0.0), self.obliquity_deg) @ np.array([0.0, 1.0, 0.0, 0.0]))[:3]
@@ -181,11 +203,21 @@ class Body:
         return rotate((1.0, 0.0, 0.0), self.obliquity_deg)
 
     def orientation(self, t):
+        frame = self.lock_frame()
+        if frame is not None:
+            toward, north = frame
+            turn = np.eye(4)
+            turn[:3, 0] = toward
+            turn[:3, 1] = north
+            turn[:3, 2] = np.cross(toward, north)
+            return turn
         return self.tilt_matrix() @ rotate((0.0, 1.0, 0.0), self.spin_deg(t))
 
     def look(self):
         if self.shape_model is not None:
             return f"shape model shapes/{self.shape_model.file}"
+        if self.texture is not None and self.locked:
+            return f"map textures/{self.texture.file}, 0 longitude kept toward its planet"
         if self.texture is not None:
             return f"map textures/{self.texture.file}"
         if not self.has_size:
@@ -206,24 +238,28 @@ class Scene:
         self.by_name = {}
 
     @classmethod
-    def from_records(cls, records, locals_km):
+    def from_records(cls, records, locals_km, velocities=None):
         scene = cls()
         records = list(records)
         if len(records) != len(locals_km):
             raise ValueError(f"{len(records)} records but {len(locals_km)} positions")
-        for record, local in zip(records, locals_km):
+        if velocities is not None and len(velocities) != len(records):
+            raise ValueError(f"{len(records)} records but {len(velocities)} velocities")
+        for k, (record, local) in enumerate(zip(records, locals_km)):
             parent_name = record_value(record, "parent")
             parent = None if parent_name is None else scene.get(str(parent_name))
             if parent_name is not None and parent is None:
                 raise ValueError(f"{record_value(record, 'name')}: its parent {parent_name!r} must come before it")
-            scene.add(Body.from_record(record), parent, local)
+            scene.add(Body.from_record(record), parent, local,
+                      velocity=None if velocities is None else velocities[k])
         sized = sum(1 for body in scene.bodies if body.has_size)
         mapped = sum(1 for body in scene.bodies if body.texture is not None or body.shape_model is not None)
-        log.info("scene built from %d records: %d with a size, %d with a NASA map or model, %d ringed",
-                 len(scene.bodies), sized, mapped, sum(1 for body in scene.bodies if body.rings))
+        log.info("scene built from %d records: %d with a size, %d with a NASA map or model, %d ringed, %d moons "
+                 "keeping one face to their planet", len(scene.bodies), sized, mapped,
+                 sum(1 for body in scene.bodies if body.rings), sum(1 for body in scene.bodies if body.locked))
         return scene
 
-    def add(self, body, parent=None, local=(0.0, 0.0, 0.0), index=None):
+    def add(self, body, parent=None, local=(0.0, 0.0, 0.0), index=None, velocity=None):
         if body.name in self.by_name:
             raise ValueError(f"a body called {body.name} is already in the scene")
         if parent is not None and self.by_name.get(parent.name) is not parent:
@@ -235,6 +271,11 @@ class Scene:
             index = len(self.bodies)
         if not 0 <= index <= len(self.bodies):
             raise ValueError(f"{body.name}: index {index} is outside 0..{len(self.bodies)}")
+        if velocity is not None:
+            velocity = np.array(velocity, dtype=float)
+            if velocity.shape != (3,) or not np.all(np.isfinite(velocity)):
+                raise ValueError(f"{body.name}: velocity must be 3 finite numbers, got {velocity}")
+            body.local_vel = velocity
         body.parent = parent
         body.local = local
         if parent is not None:
@@ -269,6 +310,17 @@ class Scene:
             raise ValueError(f"positions that are not finite for {bad}")
         for body, position in zip(self.bodies, positions):
             body.local = position.copy()
+
+    def set_velocities(self, velocities):
+        velocities = np.asarray(velocities, dtype=float)
+        if velocities.shape != (len(self.bodies), 3):
+            raise ValueError(f"expected {len(self.bodies)} velocities of 3 numbers, got an array of shape "
+                             f"{velocities.shape}")
+        if not np.all(np.isfinite(velocities)):
+            bad = [self.bodies[i].name for i in np.nonzero(~np.isfinite(velocities).all(axis=1))[0][:5]]
+            raise ValueError(f"velocities that are not finite for {bad}")
+        for body, velocity in zip(self.bodies, velocities):
+            body.local_vel = velocity.copy()
 
     def update_world(self):
         pending = [body for body in self.bodies if body.parent is None]

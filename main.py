@@ -1,34 +1,80 @@
+import argparse
 import logging
+import platform
 import sys
+import time
 from pathlib import Path
 
 import glfw
+import moderngl
+import numpy as np
+import OpenGL
+import PIL
 from OpenGL import GL
 
 import assets
+import bodies
+import sandbox
 from common import App
-from preview import build_preview
+from physics import Physics
+from assets import SHELL_BODY
 from render import DEPTH_BITS, FocusCamera, Renderer
+from scene import Scene
 
-LOG_PATH = Path(__file__).with_name("solar_system.log")
+LOG_PATH = Path(__file__).resolve().with_name("solar_system.log")
+TITLE = "Solar System Explorer"
 START_FOCUS = "Earth"
-TIME_RATES = (1.0, 3600.0)
+SLOW_FRAME_S = 0.25
+SLOW_FRAME_LOG_GAP_S = 5.0
+STATS_EVERY_S = 30.0
+GL_CHECK_EVERY = 600
+ENGINE_HELP = [
+    ("", ""),
+    ("Left drag", "turn the camera around the selected body"),
+    ("Scroll", "zoom in / out"),
+    ("G", "lighting: gamma-correct / naive"),
+    ("L", "sunlight: inverse-square fall-off / flat"),
+    ("O", "ring optical depth shown x1 / x100 / x10000"),
+    ("Z", "depth-precision demo on / off"),
+    ("[ / ]", "demo near plane: halve / double"),
+    ("Esc", "quit"),
+]
 
 log = logging.getLogger("main")
 
 
-def setup_logging():
+def setup_logging(path=LOG_PATH):
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     formatter = logging.Formatter("%(asctime)s %(levelname)-8s %(name)s: %(message)s")
-    to_file = logging.FileHandler(LOG_PATH, mode="w", encoding="utf-8")
-    to_file.setLevel(logging.DEBUG)
-    to_file.setFormatter(formatter)
     to_console = logging.StreamHandler()
     to_console.setLevel(logging.INFO)
     to_console.setFormatter(formatter)
+    handlers = [to_console]
+    problem = None
+    try:
+        to_file = logging.FileHandler(path, mode="w", encoding="utf-8")
+        to_file.setLevel(logging.DEBUG)
+        to_file.setFormatter(formatter)
+        handlers.insert(0, to_file)
+    except OSError as error:
+        problem = error
     root = logging.getLogger()
     root.setLevel(logging.DEBUG)
-    root.handlers[:] = [to_file, to_console]
+    root.handlers[:] = handlers
+    logging.getLogger("PIL").setLevel(logging.INFO)
+    sys.excepthook = log_uncaught
     glfw.set_error_callback(log_glfw_error)
+    if problem is not None:
+        log.warning("could not open the log file %s (%s); logging to the console only", path, problem)
+
+
+def log_uncaught(kind, value, trace):
+    if issubclass(kind, KeyboardInterrupt):
+        log.info("stopped from the keyboard")
+        return
+    log.critical("uncaught error", exc_info=(kind, value, trace))
 
 
 def log_glfw_error(code, description):
@@ -37,21 +83,219 @@ def log_glfw_error(code, description):
     log.error("GLFW error %s: %s", code, description)
 
 
-class SolarSystem(App):
-    def __init__(self):
-        super().__init__("Solar System Explorer")
-        log.info("OpenGL %s on %s", self.ctx.info["GL_VERSION"], self.ctx.info["GL_RENDERER"])
-        self.check_framebuffer()
-        assets.check_files()
+def log_versions():
+    log.info("Python %s on %s", platform.python_version(), platform.platform())
+    log.info("numpy %s, moderngl %s, glfw %s, PyOpenGL %s, Pillow %s", np.__version__, moderngl.__version__,
+             getattr(glfw, "__version__", "unknown"), getattr(OpenGL, "__version__", "unknown"), PIL.__version__)
+
+
+ENGINE_KEYS = {
+    "G": glfw.KEY_G,
+    "L": glfw.KEY_L,
+    "O": glfw.KEY_O,
+    "Z": glfw.KEY_Z,
+    "[": glfw.KEY_LEFT_BRACKET,
+    "]": glfw.KEY_RIGHT_BRACKET,
+}
+
+
+def key_clashes():
+    taken = {key for keys in sandbox.KEYS.values() for key in keys}
+    return sorted(name for name, key in ENGINE_KEYS.items() if key in taken)
+
+
+def extend_help():
+    known = {key for key, _ in sandbox.HELP}
+    rows = [row for row in ENGINE_HELP[1:] if row[0] not in known]
+    if rows:
+        sandbox.HELP.extend(ENGINE_HELP[:1] + rows)
+    clashes = key_clashes()
+    if clashes:
+        log.error("these view keys are also sandbox keys, so the sandbox takes them first: %s", ", ".join(clashes))
+    log.info("controls list (H): %d rows, %d added for the view and lighting keys", len(sandbox.HELP), len(rows))
+    return rows
+
+
+class Explorer:
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.frames = 0
+        self.started = time.perf_counter()
+        self.last_stats = self.started
+        self.last_slow_log = -SLOW_FRAME_LOG_GAP_S
+        self.slow_frames = 0
+        self.gl_errors = 0
+        missing = assets.check_files()
+        if missing:
+            log.warning("%d map or shape files are missing; those bodies are drawn plain", len(missing))
         for line in assets.describe():
             log.debug("asset: %s", line)
-        self.renderer = Renderer(self.ctx)
-        self.scene = build_preview()
+        records, states = bodies.load_bodies()
+        log.info("loaded %d bodies for %s", len(records), bodies.START_DATE)
+        self.physics = Physics(records, states)
+        self.sandbox = sandbox.Sandbox(self.physics, records, bodies.START_EPOCH, on_change=self.on_sandbox_event)
+        extend_help()
+        self.renderer = Renderer(ctx)
+        self.scene = Scene.from_records(self.sandbox.records, self.sandbox.local, self.physics.local_velocities())
         self.camera = FocusCamera()
-        self.focus_index = [body.name for body in self.scene.bodies].index(START_FOCUS)
-        self.camera.focus(self.scene.bodies[self.focus_index])
-        self.time = 0.0
-        self.rate_index = 0
+        start = self.sandbox.index_of.get(START_FOCUS)
+        if start is None:
+            log.warning("no body called %s to start on; starting on %s", START_FOCUS,
+                        self.sandbox.names[self.sandbox.selected])
+        else:
+            self.sandbox.select(start, "start")
+        self.sync_focus()
+        log.info("ready: %d bodies, focus %s", len(self.scene.bodies), self.camera.body.name)
+
+    def sync_focus(self):
+        selected = self.sandbox.selected
+        if not 0 <= selected < len(self.scene.bodies):
+            log.error("the sandbox selects index %d but the scene has %d bodies", selected, len(self.scene.bodies))
+            return
+        body = self.scene.bodies[selected]
+        if body is not self.camera.body:
+            self.camera.focus(body)
+
+    def rebuild_scene(self, reason):
+        log.error("scene and sandbox differ (%s); rebuilding the scene from the sandbox's %d records", reason,
+                  len(self.sandbox.records))
+        self.scene = Scene.from_records(self.sandbox.records, self.sandbox.local, self.physics.local_velocities())
+        self.camera.body = None
+        self.sync_focus()
+
+    def on_sandbox_event(self, event):
+        kind = event.get("type")
+        try:
+            if kind == "removed":
+                body = self.scene.bodies[int(event["index"])]
+                if body.name != event["name"]:
+                    raise ValueError(f"index {event['index']} is {body.name} here but {event['name']} in the sandbox")
+                self.scene.remove(body)
+            elif kind == "gm":
+                log.info("%s now has GM %.6g km^3/s^2", event["name"], event["gm"])
+            else:
+                log.warning("unknown sandbox event %r ignored", kind)
+        except Exception:
+            log.exception("could not follow the sandbox event %r", kind)
+            self.rebuild_scene(f"event {kind!r} failed")
+            return
+        if self.scene.names() != list(self.sandbox.names):
+            self.rebuild_scene(f"body order differs after event {kind!r}")
+            return
+        self.sync_focus()
+
+    def drag(self, dx, dy):
+        self.camera.drag(dx, dy)
+
+    def zoom(self, dy):
+        self.camera.zoom(dy)
+
+    def on_button(self, button, pressed, cursor):
+        action = glfw.PRESS if pressed else glfw.RELEASE
+        if self.sandbox.on_mouse_button(button, action, 0, (float(cursor[0]), float(cursor[1]))):
+            self.sync_focus()
+
+    def on_key(self, key, mods, repeat):
+        if self.sandbox.on_key(key, glfw.REPEAT if repeat else glfw.PRESS, mods):
+            self.sync_focus()
+            return True
+        if key == glfw.KEY_LEFT_BRACKET:
+            self.renderer.scale_demo_near(0.5)
+        elif key == glfw.KEY_RIGHT_BRACKET:
+            self.renderer.scale_demo_near(2.0)
+        elif key not in ENGINE_KEYS.values():
+            return False
+        elif repeat:
+            return True
+        elif key == glfw.KEY_G:
+            self.renderer.toggle_gamma()
+        elif key == glfw.KEY_L:
+            self.renderer.toggle_falloff()
+        elif key == glfw.KEY_O:
+            self.renderer.cycle_ring_boost()
+        elif key == glfw.KEY_Z:
+            self.toggle_depth_demo()
+        return True
+
+    def toggle_depth_demo(self):
+        target = self.sandbox.index_of.get(SHELL_BODY)
+        if not self.renderer.depth_demo:
+            if target is None:
+                log.warning("the depth demo needs %s, which is not in the scene", SHELL_BODY)
+                self.sandbox.say(f"the depth demo needs {SHELL_BODY}, which is not in the scene")
+                return
+            if self.sandbox.selected != target:
+                log.info("depth demo: selecting %s, the body that holds the hidden sphere", SHELL_BODY)
+                self.sandbox.select(target, "depth demo")
+                self.sync_focus()
+        self.renderer.toggle_depth_demo()
+
+    def update(self, dt):
+        self.sandbox.frame(dt)
+        if len(self.sandbox.local) != len(self.scene.bodies):
+            self.rebuild_scene("body counts differ")
+        self.scene.set_locals(self.sandbox.local)
+        self.scene.set_velocities(self.physics.local_velocities())
+        self.scene.update_world()
+        self.sync_focus()
+        self.watch_frame_time(dt)
+
+    def watch_frame_time(self, dt):
+        now = time.perf_counter()
+        if dt >= SLOW_FRAME_S and self.frames > 1:
+            self.slow_frames += 1
+            if now - self.last_slow_log >= SLOW_FRAME_LOG_GAP_S:
+                self.last_slow_log = now
+                log.warning("slow frame: %.0f ms or more (frame %d, %d bodies, time %s, focus %s)", dt * 1000.0,
+                            self.frames, len(self.scene.bodies), self.sandbox.time.speed_text(),
+                            self.camera.body.name)
+        if now - self.last_stats >= STATS_EVERY_S:
+            log.debug("after %.0f s: %d frames, %d slow, %d spheres and %d dots in the last frame, date %s",
+                      now - self.started, self.frames, self.slow_frames, self.renderer.spheres_drawn,
+                      self.renderer.dots_drawn, self.sandbox.time.date_text())
+            self.last_stats = now
+
+    def draw(self, fb_size, win_size=None):
+        width, height = int(fb_size[0]), int(fb_size[1])
+        if width <= 0 or height <= 0:
+            return False
+        self.renderer.draw(self.scene, self.camera, self.sandbox.time.t, (width, height))
+        self.sandbox.draw(self.camera.world_view(), self.renderer.proj, (width, height),
+                          win_size if win_size is not None else (width, height), self.ctx)
+        self.frames += 1
+        if self.frames == 1 or self.frames % GL_CHECK_EVERY == 0:
+            self.check_gl()
+        return True
+
+    def check_gl(self):
+        error = self.ctx.error
+        if error != "GL_NO_ERROR":
+            self.gl_errors += 1
+            log.error("OpenGL reported %s by frame %d (focus %s, %d spheres, %d dots, depth demo %s)", error,
+                      self.frames, self.camera.body.name if self.camera.body else "none", self.renderer.spheres_drawn,
+                      self.renderer.dots_drawn, "on" if self.renderer.depth_demo else "off")
+        return error
+
+    def title(self):
+        status = self.renderer.status(self.camera, False)
+        if self.renderer.depth_demo:
+            return f"{TITLE} | {status} | {self.sandbox.title_part()}"
+        return f"{TITLE} | {self.sandbox.title_part()} | {status}"
+
+    def summary(self):
+        seconds = max(time.perf_counter() - self.started, 1e-9)
+        return (f"{self.frames} frames in {seconds:.1f} s ({self.frames / seconds:.1f} per second), "
+                f"{self.slow_frames} slow, {self.gl_errors} OpenGL errors, {len(self.scene.bodies)} bodies, "
+                f"ended at {self.sandbox.time.date_text()}")
+
+
+class Window(App):
+    def __init__(self, max_frames=None):
+        super().__init__(TITLE)
+        log.info("OpenGL %s on %s", self.ctx.info["GL_VERSION"], self.ctx.info["GL_RENDERER"])
+        self.max_frames = max_frames
+        self.check_framebuffer()
+        self.explorer = Explorer(self.ctx)
 
     def check_framebuffer(self):
         try:
@@ -65,64 +309,58 @@ class SolarSystem(App):
         if depth_bits != DEPTH_BITS:
             log.warning("the depth-step formula assumes %d bits but this window has %d", DEPTH_BITS, depth_bits)
 
-    def step_focus(self, step):
-        bodies = self.scene.bodies
-        if not bodies:
-            return
-        self.focus_index = (self.focus_index + step) % len(bodies)
-        self.camera.focus(bodies[self.focus_index])
-
     def on_cursor(self, x, y, dx, dy):
         if glfw.MOUSE_BUTTON_LEFT in self.buttons:
-            self.camera.drag(dx, dy)
+            self.explorer.drag(dx, dy)
 
     def on_scroll(self, dy):
-        self.camera.zoom(dy)
+        self.explorer.zoom(dy)
+
+    def on_button(self, button, pressed):
+        self.explorer.on_button(button, pressed, self.mouse)
 
     def on_key(self, key, mods, repeat):
-        if key == glfw.KEY_G and not repeat:
-            self.renderer.toggle_gamma()
-        elif key == glfw.KEY_Z and not repeat:
-            self.renderer.toggle_depth_demo()
-        elif key == glfw.KEY_LEFT_BRACKET:
-            self.renderer.scale_demo_near(0.5)
-        elif key == glfw.KEY_RIGHT_BRACKET:
-            self.renderer.scale_demo_near(2.0)
-        elif key == glfw.KEY_N and not repeat:
-            self.step_focus(1)
-        elif key == glfw.KEY_P and not repeat:
-            self.step_focus(-1)
-        elif key == glfw.KEY_O and not repeat:
-            self.renderer.cycle_ring_boost()
-        elif key == glfw.KEY_L and not repeat:
-            self.renderer.toggle_falloff()
-        elif key == glfw.KEY_T and not repeat:
-            self.rate_index = (self.rate_index + 1) % len(TIME_RATES)
-            log.info("time runs at x%g", TIME_RATES[self.rate_index])
+        self.explorer.on_key(key, mods, repeat)
 
     def update(self, dt):
-        self.time += dt * TIME_RATES[self.rate_index]
-        self.scene.update_world()
+        self.explorer.update(dt)
 
     def draw(self):
-        width, height = self.fb_size
-        if width == 0 or height == 0:
+        if not self.explorer.draw(self.fb_size, self.win_size):
             return
-        self.renderer.draw(self.scene, self.camera, self.time, (width, height))
-        rate = TIME_RATES[self.rate_index]
-        self.set_title(f"Solar System Explorer | {self.renderer.status(self.camera)} | time x{rate:g}")
+        self.set_title(self.explorer.title())
+        if self.max_frames is not None and self.explorer.frames >= self.max_frames:
+            log.info("frame limit of %d reached, closing", self.max_frames)
+            glfw.set_window_should_close(self.win, True)
 
 
-def main():
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=TITLE)
+    parser.add_argument("--frames", type=int, default=None, metavar="N",
+                        help="close the window after N frames (used by run_report.py)")
+    args = parser.parse_args(argv)
+    if args.frames is not None and args.frames < 1:
+        parser.error("--frames must be 1 or more")
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
     setup_logging()
     log.info("starting, log file %s", LOG_PATH)
+    log_versions()
+    window = None
     try:
-        SolarSystem().run()
+        window = Window(max_frames=args.frames)
+        window.run()
     except Exception:
         log.exception("the program stopped because of an error")
-        sys.exit(1)
-    log.info("window closed")
+        if window is not None and getattr(window, "explorer", None) is not None:
+            log.info("before the error: %s", window.explorer.summary())
+        return 1
+    log.info("window closed: %s", window.explorer.summary())
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

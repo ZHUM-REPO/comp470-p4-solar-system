@@ -9,14 +9,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import bodies
+from assets import EARTH_CORE_RADIUS_KM, EARTH_CORE_SOURCE
 
 log = logging.getLogger("evidence.depth_step")
 
 LOG_FILE = HERE / "evidence.log"
 DEPTH_BITS = 24
-SHELL_FRACTION = 0.995
-SUGGESTED_NEAR_KM = (4.0, 0.015625)
-SUGGESTED_SURFACE_DISTANCE_RADII = 2.0
+SUGGESTED_NEAR_KM = (4.0, 0.002)
+SUGGESTED_SURFACE_DISTANCE_RADII = 3.0
 
 
 def setup_logging():
@@ -49,13 +49,21 @@ def main(argv=None):
     parser.add_argument("--distance", type=float, default=SUGGESTED_SURFACE_DISTANCE_RADII * radius,
                         help="camera distance d to the surface in km (the d in ZZ's title)")
     parser.add_argument("--near", type=float, nargs="+", default=list(SUGGESTED_NEAR_KM), help="near plane values in km")
-    parser.add_argument("--shell", type=float, default=SHELL_FRACTION, help="inner shell radius as a fraction of Earth's")
+    parser.add_argument("--shell-km", type=float, default=EARTH_CORE_RADIUS_KM,
+                        help="radius of the hidden sphere in km (default: Earth's core radius from assets.py)")
     parser.add_argument("--bits", type=int, default=DEPTH_BITS, help="depth buffer bits (evidence/depth_bits.py)")
     args = parser.parse_args(argv)
-    gap = radius * (1.0 - args.shell)
+    if not 0.0 < args.shell_km < radius:
+        parser.error(f"--shell-km must be between 0 and Earth's radius, {radius:g} km")
+    gap = radius - args.shell_km
     near_crit = critical_near(args.distance, gap, args.bits)
     print(f"Earth equatorial radius {radius:g} km ({earth['radius_eq_source']})")
-    print(f"Inner shell at {args.shell:g} of the radius: {gap:.2f} km below the surface")
+    if args.shell_km == EARTH_CORE_RADIUS_KM:
+        print(f"Hidden sphere: Earth's core, radius {args.shell_km:g} km ({EARTH_CORE_SOURCE})")
+    else:
+        print(f"Hidden sphere: radius {args.shell_km:g} km (given with --shell-km)")
+    print(f"Gap between the two surfaces: {gap:.2f} km")
+    log.info("Earth radius %g km, hidden sphere %g km, gap %.3f km", radius, args.shell_km, gap)
     print(f"Camera distance d = {args.distance:,.0f} km, depth buffer {args.bits} bits")
     print(f"z-fighting starts when the depth step reaches the gap, at near = d^2/(gap*2^{args.bits}) = {near_crit:.4g} km")
     print()

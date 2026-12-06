@@ -70,16 +70,6 @@ def main():
     shoot(ctx, fbo, renderer, sb, camera, out / "controls_overlay.png")
     sb.show_help = False
 
-    sb.add_preset("star")
-    sb.time.speed_index = 9
-    for _ in range(240):
-        sb.frame(1 / 60)
-    sb.select(sb.root_index())
-    sb.trail_mode = 2
-    camera.reset_for(None)
-    camera.yaw, camera.pitch = 0.0, 1.2
-    camera.distance = 60 * AU_KM
-    shoot(ctx, fbo, renderer, sb, camera, out / "visitor_star_all_trails.png")
     log.info("render check finished; %d bodies, %d on rails", len(sb.records), int(sb.rails.sum()))
     sb.release()
 

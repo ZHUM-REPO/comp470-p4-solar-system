@@ -223,7 +223,6 @@ def with_sandbox(records, states, day_s):
     date_ok = sb.time.date_text().startswith(bodies.START_EPOCH.strftime("%Y-%m-%d"))
     sb.select(sb.index_of["Jupiter"])
     mass_ok = sb.scale_mass(10.0)
-    added = sb.add_preset("star") and sb.add_preset("jupiter")
     sb.select(sb.index_of["Saturn"])
     moons = len(sb.children[sb.selected])
     deleted = sb.delete_selected()
@@ -237,7 +236,6 @@ def with_sandbox(records, states, day_s):
         ["Info panel for every body", f"{len(records) - len(failures)} of {len(records)} without error", not failures],
         [f"{SPEED_FRAMES} frames at the default speed", f"{ms:.1f} ms per frame (physics, trails, panel data)", True],
         ["Jupiter's mass ×10", "accepted" if mass_ok else "refused", mass_ok],
-        ["Add the F1 star and the F2 planet", "added" if added else "failed", added],
         ["Delete Saturn", f"{moons} moons moved to the Sun" if deleted else "failed", deleted],
         ["Reverse time, then compare body order", "same order in sandbox and physics" if same_order else "ORDER DIFFERS", same_order],
         ["Positions finite after all of this", "yes" if finite else "NO", finite],
