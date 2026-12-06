@@ -28,7 +28,7 @@ class RecordTests(unittest.TestCase):
 
     def test_every_table_record_becomes_a_body_in_the_same_order(self):
         self.assertEqual(self.scene.names(), [record["name"] for record in self.records])
-        self.assertEqual(len(self.scene.bodies), 474)
+        self.assertEqual(len(self.scene.bodies), 475)
 
     def test_parents_follow_the_tables(self):
         for record, body in zip(self.records, self.scene.bodies):

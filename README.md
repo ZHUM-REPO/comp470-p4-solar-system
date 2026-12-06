@@ -1,6 +1,6 @@
 # Solar System Explorer (COMP 470, P4)
 
-A Universe Sandbox-style gravity simulator of the real solar system at true scale: the Sun, the 8 planets, every moon JPL lists with an orbit and 9 asteroids, 474 bodies moved by N-body gravity, with time that can run faster, stop or go backwards. It covers the course core: a scene graph that inherits translation only, the Sun as an emissive sphere and point light, a gamma-correct vs naive lighting toggle, and a depth-precision demo whose depth step d²/(near·2²⁴) is shown in the title.
+A Universe Sandbox-style gravity simulator of the real solar system at true scale: the Sun, the 8 planets, every moon JPL lists with an orbit, the Saturn moonlet S/2009 S1 and 9 asteroids, 475 bodies moved by N-body gravity, with time that can run faster, stop or go backwards. It covers the course core: a scene graph that inherits translation only, the Sun as an emissive sphere and point light, a gamma-correct vs naive lighting toggle, and a depth-precision demo whose depth step d²/(near·2²⁴) is shown in the title.
 
 Group: Abdulaziz Al-Humaid, Yazan Alhaj Hassan, Mohammed Naser AlMarzouk, Loai Qusay Albalawi.
 
@@ -120,9 +120,9 @@ Shared conventions: km, s and GM in km³/s²; float64 in the physics; ecliptic J
 
 Every number the simulation starts from is in `data/`, with its source and the date it was read beside it. `data/SOURCES.md` lists the sources and explains the choices and gaps:
 
-- 474 bodies: the Sun, 8 planets, 456 moons (455 of the planets plus Dimorphos) and 9 asteroids;
+- 475 bodies: the Sun, 8 planets, 457 moons (456 of the planets plus Dimorphos) and 9 asteroids;
 - 58 of them have a published mass, and 60 have a measured size;
-- starting states from JPL Horizons for every body except Daphnis, whose Horizons ephemeris ends in 2018 and which starts from JPL's mean elements.
+- starting states from JPL Horizons for every body except two: Daphnis, whose Horizons ephemeris ends in 2018 and which starts from JPL's mean elements, and S/2009 S1, which has no JPL orbit and starts from a circular orbit placed from NASA's Cassini caption (`data/SOURCES.md`, Gaps).
 
 The renderer's catalogue, `assets.py`, lists every map and shape model with its source, credit and download date, and keeps its own numbers (ring bands, the asteroids' axes and albedos, Earth's core radius) with their sources and read dates.
 
@@ -160,7 +160,7 @@ Every file logs with Python's `logging` module, and a crash writes its traceback
 
 ## Known limits
 
-- 416 bodies have no published mass, so they feel gravity but do not pull. Fast moons ride their two-body ellipse ("on rails") when time runs fast.
+- 417 bodies have no published mass, so they feel gravity but do not pull. Fast moons ride their two-body ellipse ("on rails") when time runs fast.
 - Bodies without a measured size are dots at every distance.
 - A moon's pole is drawn square to its orbit, so the Moon's 6.7° tilt to its orbit and its slow rocking (libration) are not shown. A mapped moon whose planet is deleted stops turning.
-- Daphnis starts from JPL's mean elements, which JPL says are not meant for computing positions.
+- Daphnis starts from JPL's mean elements, which JPL says are not meant for computing positions. S/2009 S1's orbit comes from NASA's "about 650 km" inside the B ring's edge, and its starting point along that orbit is a choice, not a measurement.

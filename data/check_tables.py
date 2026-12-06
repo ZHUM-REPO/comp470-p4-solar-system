@@ -258,7 +258,7 @@ def main():
               table([[k, n] for k, n in counts.items()] + [["total", len(records)]], ["Kind", "Bodies"]), "",
               f"{sum(1 for r in records if r['gm'])} bodies have a published GM and pull on the others; the rest are massless. "
               f"{sum(1 for r in records if r['radius_eq'])} have a published size; the rest are drawn as dots. "
-              f"{sum(1 for r in records if r['approximate'])} start from JPL's mean elements because Horizons has no state for them: "
+              f"{sum(1 for r in records if r['approximate'])} start from `moon_elements.csv` because Horizons has no state for them: "
               + ", ".join(r["name"] for r in records if r["approximate"]) + ".", ""]
 
     counted, problems = check_sources()

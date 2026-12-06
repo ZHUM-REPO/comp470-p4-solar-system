@@ -6,7 +6,7 @@ Member 4 records the screen once everything is merged, on the machine checked wi
 
 | Time | On screen | Narration | Who |
 |---|---|---|---|
-| 0:00–0:15 | Whole solar system at true scale, every body a coloured dot; zoom toward the inner planets | "The real solar system at true scale on 1 January 2025: 474 bodies, every one moved by gravity." | ZZ |
+| 0:00–0:15 | Whole solar system at true scale, every body a coloured dot; zoom toward the inner planets | "The real solar system at true scale on 1 January 2025: 475 bodies, every one moved by gravity." | ZZ |
 | 0:15–0:40 | Click Earth: the camera moves there and the real sphere appears; orbit around it; Sun's light gives a day and night side | "Selecting a body flies the camera to it. The Sun is an emissive sphere and the point light at its centre; the scene graph passes only translation from parent to child." | ZZ |
 | 0:40–1:00 | Press G twice on a half-lit planet, holding each state for 3 s | "Naive lighting on sRGB values darkens too fast toward the terminator; gamma-correct lighting works in linear light." | ZZ (Member 4's evidence) |
 | 1:00–1:25 | Press Z; halve the near plane with `[` until the hidden sphere z-fights, with the title's depth step visible; double it with `]` until it is clean | "Inside Earth is a hidden sphere the size of its core, 2,900 km below the surface. When one depth step, d² over near times 2²⁴, grows past that gap, the depth test can no longer separate the two." | ZZ / Member 4 |

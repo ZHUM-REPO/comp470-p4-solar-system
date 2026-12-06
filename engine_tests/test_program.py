@@ -93,7 +93,7 @@ class ProgramCase(unittest.TestCase):
 
 class StartTests(ProgramCase):
     def test_starts_on_earth_with_every_body(self):
-        self.assertEqual(len(self.explorer.scene.bodies), 474)
+        self.assertEqual(len(self.explorer.scene.bodies), 475)
         self.assertEqual(self.explorer.camera.body.name, main.START_FOCUS)
         self.in_step(self.explorer)
 
@@ -286,12 +286,12 @@ class EventTests(ProgramCase):
         self.press(glfw.KEY_SPACE)
         self.assertFalse(self.press(glfw.KEY_F1))
         self.assertFalse(self.press(glfw.KEY_F2))
-        self.assertEqual(len(explorer.scene.bodies), 474)
+        self.assertEqual(len(explorer.scene.bodies), 475)
         self.in_step(explorer)
         box.select(box.index_of["Phobos"], "test")
         explorer.sync_focus()
         self.press(glfw.KEY_DELETE)
-        self.assertEqual(len(explorer.scene.bodies), 473)
+        self.assertEqual(len(explorer.scene.bodies), 474)
         self.assertIsNone(explorer.scene.get("Phobos"))
         self.assertEqual(explorer.camera.body.name, "Mars")
         self.in_step(explorer)
@@ -312,7 +312,7 @@ class EventTests(ProgramCase):
         self.in_step(explorer)
         self.press(glfw.KEY_HOME)
         self.assertFalse(box.delete_selected())
-        self.assertEqual(len(explorer.scene.bodies), 472)
+        self.assertEqual(len(explorer.scene.bodies), 473)
         box.select(box.index_of["Earth"], "test")
         self.press(glfw.KEY_DELETE)
         self.assertEqual(explorer.scene.get("Moon").parent.name, "Sun")

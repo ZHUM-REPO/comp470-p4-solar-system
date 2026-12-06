@@ -7,10 +7,10 @@ Every number the program starts from is in this folder, with its source and the 
 | File | Holds | Rows |
 |---|---|---|
 | `sun_planets.csv` | The Sun and the 8 planets | 9 |
-| `moons.csv` | Every moon of the 8 planets that JPL lists with an orbit | 455 |
+| `moons.csv` | Every moon of the 8 planets that JPL lists with an orbit, plus S/2009 S1 (see Gaps) | 456 |
 | `asteroids.csv` | Ceres, Vesta, Pallas, Psyche, Bennu, Ryugu, Itokawa, Apophis, Didymos and its moon Dimorphos | 10 |
 | `states.csv` | Starting position and velocity of every body at the start date, from JPL Horizons | 473 |
-| `moon_elements.csv` | JPL's mean orbital elements for every moon (used only where Horizons has no state) | 456 |
+| `moon_elements.csv` | JPL's mean orbital elements for every moon, plus one row for S/2009 S1 built from NASA (used only where Horizons has no state) | 457 |
 | `constants.csv` | The few constants `bodies.py` needs | 5 |
 | `CHECKS.md` | Results of `python data/check_tables.py` | |
 
@@ -52,12 +52,14 @@ An empty value means no source on our list publishes it. Its source cell is then
 | `JPL-SAT-ELEM` | JPL Planetary Satellite Mean Elements | https://ssd.jpl.nasa.gov/sats/elem/ | The list of moons with an orbit; `moon_elements.csv` |
 | `JPL-SBDB` | JPL Small-Body Database API | https://ssd-api.jpl.nasa.gov/sbdb.api?sstr=NUMBER&phys-par=1 | Asteroid GM, size, rotation and pole |
 | `JPL-APPROX` | JPL Approximate Positions of the Planets | https://ssd.jpl.nasa.gov/planets/approx_pos.html | J2000.0 = JD 2451545.0 and the 36525-day Julian century |
+| `NASA-PIA11665` | NASA Photojournal PIA11665, *A Small Find Near Equinox* (Cassini image of 26 July 2009) | https://science.nasa.gov/photojournal/a-small-find-near-equinox/ | Where S/2009 S1 orbits: about 650 km inside the outer edge of the B ring |
+| `NASA-SATRING` | NASA NSSDCA Saturnian Rings Fact Sheet | https://nssdc.gsfc.nasa.gov/planetary/factsheet/satringfact.html | Outer edge of the B ring (117,507 km), for S/2009 S1's orbit. `assets.py` draws the rings from the same sheet |
 
 Also read, and not used for any number in the tables:
 
 - **NASA Planetary Fact Sheet (metric)** (https://nssdc.gsfc.nasa.gov/planetary/factsheet/, last updated 13 November 2026) and its notes page. The notes say its "Orbital Period" is the tropical period for the planets, so Member 2 compares the simulated periods with JPL's sidereal periods instead.
 - **JPL Planetary Physical Parameters** (https://ssd.jpl.nasa.gov/planets/phys_par.html). It gives mass and mean radius but no GM and no polar radius. That is why planet GM comes from Horizons and the radii come from NASA's per-planet sheets. Its equatorial radii agree with NASA's: for example, 2440.53 km vs 2440.5 km for Mercury and 71492 km for Jupiter in both.
-- **JPL Planetary Satellite Discovery Circumstances** (https://ssd.jpl.nasa.gov/sats/discovery.html). I used it only to find moons the IAU recognises that have no JPL orbit (see Gaps). It is not on the agreed source list, so **ZZ, please approve this use.**
+- **JPL Planetary Satellite Discovery Circumstances** (https://ssd.jpl.nasa.gov/sats/discovery.html). I used it only to find moons the IAU recognises that have no JPL orbit (see Gaps). It lists S/2009 S1 under *Satellites of Saturn* (IAUC 9091). It was not on the agreed source list; ZZ approved this use on 6 December 2026.
 
 ### Horizons settings
 
@@ -76,10 +78,10 @@ Also read, and not used for any number in the tables:
 
 ## Gaps
 
-- **Masses.** `JPL-SAT-PHYS` gives a GM for 40 moons. Nereid has a size but is listed with GM 0.00000, so it is massless. The other 415 moons are massless. Apophis has no published GM, so it is massless.
-- **Sizes.** 41 moons have a measured size (40 from `JPL-SAT-PHYS` plus the Moon from NASA). The other 414 are drawn as dots marked "size not measured".
+- **Masses.** `JPL-SAT-PHYS` gives a GM for 40 moons. Nereid has a size but is listed with GM 0.00000, so it is massless. The other 416 moons are massless. Apophis has no published GM, so it is massless.
+- **Sizes.** 41 moons have a measured size (40 from `JPL-SAT-PHYS` plus the Moon from NASA). The other 415 are drawn as dots marked "size not measured".
 - **No state in Horizons: Daphnis.** Horizons answers *No ephemeris for target "Daphnis" after A.D. 2018-JAN-17*. Its state is built by `bodies.py` from JPL's mean elements and the record is marked `approximate = True`. JPL warns that mean elements are not meant for computing positions. `CHECKS.md` measures how far off they are for moons where Horizons does have a state.
-- **No JPL orbit at all, left out: S/2009 S1** (Saturn, listed on JPL's discovery page with no orbit in the elements table or Horizons).
+- **No JPL orbit at all: S/2009 S1.** JPL's discovery page lists it among Saturn's satellites, but it has no row in JPL's elements table and no Horizons state. NASA's Cassini caption (`NASA-PIA11665`) places it about 650 km inside the outer edge of the B ring, which `NASA-SATRING` puts at 117,507 km. Its row in `moon_elements.csv` is therefore a circular orbit of 116,857 km in Saturn's equatorial plane (the ring plane), with the period worked out from that radius and Saturn's GM. No position along the orbit is published, so it starts on the far side of Saturn from S/2009 S2, the moon with the nearest orbit (JPL: 117,061 km). The record is marked `approximate = True`. It has no published mass or size, so it is a massless dot. ZZ approved adding it on 6 December 2026.
 - **Out of scope:** Pluto's five moons are in JPL's tables but Pluto is not one of our 8 planets.
 - **Counts.** NASA's fact sheets count 95 moons of Jupiter, 274 of Saturn, 28 of Uranus and 16 of Neptune. JPL has orbits for 115, 292, 29 and 16. Its list includes moons with provisional designations that NASA's counts do not.
 

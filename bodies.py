@@ -145,12 +145,17 @@ def make_record(row):
     return record
 
 
+def element_key(row):
+    return row.get("horizons_id", "").strip() or row["name"].strip()
+
+
 def pick_elements(rows):
     best = {}
     for row in rows:
-        old = best.get(row["horizons_id"])
+        key = element_key(row)
+        old = best.get(key)
         if old is None or row["epoch_tdb"] > old["epoch_tdb"]:
-            best[row["horizons_id"]] = row
+            best[key] = row
     return best
 
 
@@ -204,14 +209,15 @@ def load_bodies(kinds=None, data_dir=DATA_DIR):
             vel = np.array([to_number(row[k], f"{r['name']} {k}") for k in ("vx", "vy", "vz")])
             r["state_source"] = row["state_source"]
         else:
-            element = elements.get(r.get("horizons_id", ""))
+            element = elements.get(element_key(r))
             if element is None:
                 raise ValueError(f"{r['name']}: no starting state and no mean elements")
             pos, vel = state_from_elements(element, by_name[r["parent"]], r["gm"], start_jd, constants)
             r["approximate"] = True
             r["state_source"] = (element["source"] + f"; moved from {element['epoch_tdb']} to the start date by bodies.py"
                                  + f" (mean anomaly by the period, node by its precession period), frame {element['frame']} turned to ecliptic J2000")
-            log.warning("%s: no Horizons state at the start date, using JPL mean elements (approximate)", r["name"])
+            log.warning("%s: no Horizons state at the start date, using its row in %s (approximate)", r["name"],
+                        ELEMENTS_TABLE)
         states.append((ecliptic_to_world(pos), ecliptic_to_world(vel)))
     massive = sum(1 for r in records if r["gm"])
     sized = sum(1 for r in records if r["radius_eq"])

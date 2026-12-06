@@ -22,7 +22,7 @@ A Universe Sandbox-style gravity simulator of the real solar system at true scal
 
 ## 3. Extras (after the core is merged)
 
-**Bodies:** the Sun, the 8 planets, every moon JPL lists with an orbit (455, plus Dimorphos) and 9 asteroids, 474 bodies in all, at true size and distance. Sizes, masses, rotation, poles and the 2025-01-01 TDB starting states come only from NASA and JPL, with the source stored beside every value.
+**Bodies:** the Sun, the 8 planets, every moon JPL lists with an orbit (455, plus Dimorphos), the Saturn moonlet S/2009 S1 and 9 asteroids, 475 bodies in all, at true size and distance. Sizes, masses, rotation, poles and the 2025-01-01 TDB starting states come only from NASA and JPL, with the source stored beside every value.
 
 **Simulation and sandbox:** N-body leapfrog, massless small bodies and automatic rails for fast orbits. Pause, faster, slower and reverse; select, change mass ×10 or ÷10, delete bodies; gravity arrows with values in newtons, orbit trails and an info panel.
 
