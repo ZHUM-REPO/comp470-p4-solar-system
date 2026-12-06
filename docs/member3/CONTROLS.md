@@ -9,7 +9,7 @@ This is the controls list for the README. Member 4 can paste it into the README'
 | Backspace | Select the parent of the selected body (moon → planet → Sun) |
 | Home | Select the Sun |
 | Space | Pause / resume time |
-| `.` or `+` | Time faster (1 s, 1 min, 10 min, 1 h, 6 h, 1 day, 1 week, 30 days, 1 year, 10 years per real second) |
+| `.` or `+` | Time faster, in steps of 1, 2, 5, 10, 30 s/s, 1, 2, 5, 10, 30 min/s, 1, 2, 5, 10 h/s, 1, 2, 5 days/s, 1, 2 weeks/s, 1, 2, 5 months/s and 1, 2, 5, 10 years/s (changed by ZZ on 6 December 2026; it was ten steps from 1 s/s to 10 years/s) |
 | `,` or `-` | Time slower |
 | R | Reverse time (the simulation runs backwards and retraces its path) |
 | M | Multiply the selected body's mass by 10 |
@@ -17,13 +17,22 @@ This is the controls list for the README. Member 4 can paste it into the README'
 | Delete or X | Delete the selected body (its moons move to its parent) |
 | T | Orbit trails: off / selected system / all bodies |
 | A | Gravity arrows on / off |
-| I | Info panel on / off |
+| I | Body panel (formerly the info panel) on / off |
 | H | Show / hide the controls list on screen |
 
 What is on screen:
 
-- **Info panel (top left):** the selected body's name, parent, mass, GM, size, rotation period, speed and distance relative to its parent, whether it moves by N-body gravity or "on rails", and the pull of every massive body on it, strongest first. Forces are in newtons. A massless body (no published mass) shows accelerations in m/s² instead.
-- **Status bar (bottom left):** simulated date (TDB), time speed and direction, how many bodies are on rails, and the trail and arrow settings.
+- **Body panel (right; the info panel's lines, drawn by ZZ's `ui.py` with mass and delete buttons since 6 December 2026):** the selected body's name, parent, mass, GM, size, rotation period, speed and distance relative to its parent, whether it moves by N-body gravity or "on rails", and the pull of every massive body on it, strongest first. Forces are in newtons. A massless body (no published mass) shows accelerations in m/s² instead.
+- **Status bar (bottom left):** how many bodies are on rails, the trail and arrow settings, and short messages. The date and speed moved to ZZ's time bar at the top on 6 December 2026.
 - **Arrows:** one arrow per massive body pulling on the selected body, coloured like that body. Arrow length is on a log scale: each tenfold weaker pull draws the arrow 10% of the longest arrow shorter.
 - **Labels:** names of the selected body's system: the body, its parent, its 12 largest moons and, if there are 12 or fewer, its siblings.
 - **Window title:** date, speed, selected body and the on-rails count, followed by ZZ's depth-step readout.
+
+## Changes by ZZ (6 December 2026)
+
+ZZ asked for a Universe Sandbox-style time bar and body panel, a real-time start and finer speed steps, and made these changes to this part:
+
+- **Speeds (`sandbox.py`):** `SPEED_UNITS` builds `SPEEDS` in steps of 1-2-5 per unit, from 1 s/s to 10 years/s (26 steps; a month is 1/12 of the 365.25-day year). `DEFAULT_SPEED` is now 1 s/s (real time), it was 1 day/s. `rate_text()` shows the speed with its multiplier, e.g. "2 days/s (×172,800)", and `speed_text()` adds "paused, " in front when paused. `speed_index(label)` finds a speed by its label. `date_text(seconds=True)` adds the seconds.
+- **Panels:** with `ui_panels` on (set by `main.py`), the info panel and the date line are drawn by ZZ's `ui.py` instead (time bar at the top, body panel at the right, with clickable buttons). Off, everything looks as before.
+- **`hud.py`:** `Hud.draw_rows()` draws ready-made rectangles and text, so `ui.py` uses this module's glyph atlas and shader.
+- **Tests:** `make()` in `tests/test_sandbox.py` sets 1 day/s explicitly, so the existing time tests keep their meaning; new tests cover the real-time default, the speed steps, the multiplier text and the `ui_panels` switch.

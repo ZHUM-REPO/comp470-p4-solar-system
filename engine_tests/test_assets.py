@@ -60,7 +60,7 @@ class CatalogueTests(unittest.TestCase):
         self.assertRegex(assets.LOCK_SOURCE, READ_DATE)
 
     def test_every_file_has_a_source_a_credit_and_a_download_date(self):
-        for name, entry in list(assets.TEXTURES.items()) + list(assets.SHAPES.items()):
+        for name, entry in list(assets.TEXTURES.items()) + list(assets.SHAPES.items()) + [("background", assets.SKY)]:
             self.assertTrue(entry.source.startswith("https://"), name)
             self.assertTrue(entry.credit, name)
             self.assertRegex(entry.note, FILE_DATE, name)
@@ -85,7 +85,7 @@ class CatalogueTests(unittest.TestCase):
     def test_describe_lists_everything(self):
         lines = assets.describe()
         expected = (len(assets.TEXTURES) + len(assets.SHAPES) + len(assets.ELLIPSOIDS) + len(assets.ALBEDOS)
-                    + len(assets.RINGS) + 2)
+                    + len(assets.RINGS) + 3)
         self.assertEqual(len(lines), expected)
 
 

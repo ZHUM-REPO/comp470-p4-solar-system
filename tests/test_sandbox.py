@@ -24,6 +24,7 @@ def make():
     physics = FakePhysics(records, states)
     events = []
     sb = Sandbox(physics, records, epoch, on_change=events.append)
+    sb.time.speed_index = sandbox.speed_index("1 day")
     return sb, physics, events
 
 
@@ -45,7 +46,13 @@ class Recorder:
 
 
 class TimeTests(unittest.TestCase):
-    def test_default_speed_is_one_day_per_second(self):
+    def test_default_speed_is_real_time(self):
+        records, states, epoch = load_demo()
+        sb = Sandbox(FakePhysics(records, states), records, epoch)
+        self.assertEqual(sb.time.rate, 1.0)
+        self.assertEqual(sb.time.speed_text(), "1 s/s (×1)")
+
+    def test_one_day_per_second(self):
         sb, _, _ = make()
         self.assertEqual(sb.time.rate, sandbox.DAY_S)
         self.assertAlmostEqual(sb.frame(0.05), 0.05 * sandbox.DAY_S)
@@ -60,10 +67,10 @@ class TimeTests(unittest.TestCase):
 
     def test_faster_slower_and_limits(self):
         sb, _, _ = make()
-        for _ in range(20):
+        for _ in range(len(sandbox.SPEEDS) + 5):
             sb.on_key(glfw.KEY_PERIOD, glfw.PRESS)
         self.assertEqual(sb.time.speed_index, len(sandbox.SPEEDS) - 1)
-        for _ in range(20):
+        for _ in range(len(sandbox.SPEEDS) + 5):
             sb.on_key(glfw.KEY_COMMA, glfw.PRESS)
         self.assertEqual(sb.time.speed_index, 0)
 
@@ -89,6 +96,34 @@ class TimeTests(unittest.TestCase):
         sb.frame(1 / 60)
         self.assertTrue(sb.time.date_text().startswith("2026-12-03 00:24"))
         self.assertTrue(sb.time.date_text().endswith("TDB"))
+
+
+class SpeedListTests(unittest.TestCase):
+    def test_steps_of_one_two_five_per_unit(self):
+        labels = [label for _, label in sandbox.SPEEDS]
+        self.assertEqual(labels[:6], ["1 s", "2 s", "5 s", "10 s", "30 s", "1 min"])
+        self.assertEqual(labels[-4:], ["1 year", "2 years", "5 years", "10 years"])
+        rates = [rate for rate, _ in sandbox.SPEEDS]
+        self.assertTrue(all(a < b for a, b in zip(rates, rates[1:])))
+        self.assertEqual(sandbox.SPEEDS[sandbox.speed_index("1 month")][0], sandbox.JULIAN_YEAR_S / 12.0)
+        self.assertEqual(sandbox.SPEEDS[sandbox.speed_index("2 weeks")][0], 14 * sandbox.DAY_S)
+
+    def test_speed_text_shows_unit_and_multiplier(self):
+        sb, _, _ = make()
+        sb.time.speed_index = sandbox.speed_index("2 days")
+        self.assertEqual(sb.time.speed_text(), "2 days/s (×172,800)")
+        sb.on_key(glfw.KEY_R, glfw.PRESS)
+        self.assertEqual(sb.time.rate_text(), "−2 days/s (×−172,800)")
+        sb.on_key(glfw.KEY_SPACE, glfw.PRESS)
+        self.assertEqual(sb.time.speed_text(), "paused, −2 days/s (×−172,800)")
+        self.assertRaises(ValueError, sandbox.speed_index, "3 days")
+
+    def test_ui_panels_hide_the_old_panel_and_date_line(self):
+        sb, _, _ = make()
+        sb.ui_panels = True
+        self.assertEqual([block["anchor"] for block in sb.hud_blocks()], ["bl"])
+        self.assertIsNone(sb.status_lines()[0])
+        self.assertTrue(sb.time.date_text(seconds=True).endswith(":00 TDB"))
 
 
 class SelectionTests(unittest.TestCase):
@@ -289,7 +324,7 @@ class GravityTests(unittest.TestCase):
 class RailsTests(unittest.TestCase):
     def test_fast_moon_goes_on_rails_and_is_reported(self):
         sb, _, _ = make()
-        sb.time.speed_index = 8
+        sb.time.speed_index = sandbox.speed_index("1 year")
         sb.frame(1 / 60)
         io = sb.index_of["Io"]
         self.assertTrue(sb.rails[io])

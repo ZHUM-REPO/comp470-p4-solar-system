@@ -4,9 +4,11 @@ import math
 import moderngl
 import numpy as np
 
+import assets
 from assets import EARTH_CORE_RADIUS_KM, SHELL_BODY, shadow_bands, shape_path, texture_path
 from common import Flat, Orbit, perspective, scale, setu, translate
 from shading import Textured, load_glb, load_image, load_stl, mean_reflectance, ring_mesh, textured_sphere
+from sky import Sky
 
 log = logging.getLogger(__name__)
 
@@ -17,7 +19,9 @@ STRIPES = 8
 STRIPE_SHADE = 0.82
 SHELL_COLOR = (1.0, 0.0, 1.0)
 NIGHT = 0.0
-ZOOM_SPEED = 3.0
+ZOOM_STEP = 0.8
+ZOOM_EASE_S = 0.12
+ZOOM_SNAP = 1e-4
 MAX_DISTANCE = 1.0e11
 NEAR_FRACTION = 0.5
 MIN_DEMO_NEAR_KM = 1e-6
@@ -52,6 +56,8 @@ class FocusCamera:
     def __init__(self, yaw=0.6, pitch=0.4):
         self.orbit = Orbit(dist=1.0, yaw=yaw, pitch=pitch)
         self.body = None
+        self.target_dist = self.orbit.dist
+        self.last_dist = self.orbit.dist
 
     def radius(self):
         if self.body is None or not self.body.has_size:
@@ -68,13 +74,43 @@ class FocusCamera:
         else:
             wanted = max(UNSIZED_VIEW_FRACTION * float(np.linalg.norm(body.local)), UNSIZED_VIEW_MIN_KM)
         self.orbit.dist = float(np.clip(wanted, self.min_distance(), MAX_DISTANCE))
+        self.target_dist = self.last_dist = self.orbit.dist
         log.info("camera focus on %s, %.6g km from its centre", body.name, self.orbit.dist)
+
+    def look_from(self, distance, yaw=None, pitch=None):
+        if yaw is not None:
+            self.orbit.yaw = float(yaw)
+        if pitch is not None:
+            self.orbit.pitch = float(np.clip(pitch, -1.5, 1.5))
+        self.orbit.dist = float(np.clip(distance, self.min_distance(), MAX_DISTANCE))
+        self.target_dist = self.last_dist = self.orbit.dist
+        log.info("camera %.6g km from %s, yaw %.3f rad, pitch %.3f rad", self.orbit.dist,
+                 self.body.name if self.body is not None else "the origin", self.orbit.yaw, self.orbit.pitch)
 
     def drag(self, dx, dy):
         self.orbit.drag(dx, dy)
 
     def zoom(self, dy):
-        self.orbit.zoom(dy * ZOOM_SPEED, lo=self.min_distance(), hi=MAX_DISTANCE)
+        self.adopt_outside_change()
+        self.target_dist = float(np.clip(self.target_dist * ZOOM_STEP ** float(dy), self.min_distance(),
+                                         MAX_DISTANCE))
+
+    def update(self, dt):
+        self.adopt_outside_change()
+        target = float(np.clip(self.target_dist, self.min_distance(), MAX_DISTANCE))
+        self.target_dist = target
+        current = self.orbit.dist
+        if current != target and current > 0.0:
+            gap = math.log(target / current)
+            if abs(gap) < ZOOM_SNAP:
+                self.orbit.dist = target
+            else:
+                self.orbit.dist = current * math.exp(gap * (1.0 - math.exp(-max(float(dt), 0.0) / ZOOM_EASE_S)))
+        self.last_dist = self.orbit.dist
+
+    def adopt_outside_change(self):
+        if self.orbit.dist != self.last_dist:
+            self.target_dist = self.last_dist = self.orbit.dist
 
     def origin(self):
         return self.body.world if self.body is not None else np.zeros(3)
@@ -119,6 +155,7 @@ class Renderer:
         self.proj = np.eye(4)
         self.exposure_distance = 1.0
         self.spheres_drawn = 0
+        self.sky = self.start_sky()
         self.dots_drawn = 0
         self.frames = 0
         log.info("renderer ready: sphere of %d triangles, depth step for a %d-bit buffer, far plane fixed at %g km",
@@ -173,6 +210,7 @@ class Renderer:
         bodies = scene.bodies
         self.ctx.fbo.depth_mask = True
         self.ctx.clear(*BACKGROUND, 1.0)
+        self.draw_sky(view, aspect, height)
         self.demo_ready = False
         if not bodies:
             self.spheres_drawn = self.dots_drawn = 0
@@ -196,6 +234,26 @@ class Renderer:
         if self.frames % STATS_EVERY == 0:
             log.debug("frame %d: %d spheres, %d dots, near %.6g km, far %.6g km", self.frames, len(spheres),
                       len(dots), self.near, self.far)
+
+    def start_sky(self):
+        path = assets.TEXTURE_DIR / assets.SKY.file
+        if not path.is_file():
+            log.warning("background star map %s is missing; the background stays black", path.name)
+            return None
+        try:
+            return Sky(self.ctx, path)
+        except Exception:
+            log.exception("background star map could not start; the background stays black")
+            return None
+
+    def draw_sky(self, view, aspect, height):
+        if self.sky is None:
+            return
+        try:
+            self.sky.draw(view, FOV, aspect, height)
+        except Exception:
+            log.exception("background star map failed to draw; it is off from now on")
+            self.sky = None
 
     def set_planes(self, camera, spheres, distance, radii, inside, eye, aspect):
         gaps = (distance - radii)[~inside]

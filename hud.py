@@ -281,7 +281,9 @@ class Hud:
         self.capacity = size
 
     def draw(self, width, height, blocks, labels):
-        data = layout(self.atlas, blocks, labels, width, height)
+        self.draw_rows(width, height, layout(self.atlas, blocks, labels, width, height))
+
+    def draw_rows(self, width, height, data):
         if len(data) == 0:
             return
         self._grow(len(data))

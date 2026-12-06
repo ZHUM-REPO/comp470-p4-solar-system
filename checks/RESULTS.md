@@ -1,12 +1,12 @@
 # Physics checks (Member 2: Yazan)
 
-Run 2026-12-06 04:15 UTC with `python -m checks.run_all` on Python 3.13.18, numpy 2.5.3. Inputs: `checks/check_data.json` (every value with its source and read date).
+Run 2026-12-06 06:01 UTC with `python -m checks.run_all` on Python 3.13.18, numpy 2.5.3. Inputs: `checks/check_data.json` (every value with its source and read date).
 
 | Check | Result | Time |
 |---|---|---|
 | Kepler solver | pass | 1 s |
 | Orbital periods | pass | 18 s |
-| Energy and time reversal | pass | 26 s |
+| Energy and time reversal | pass | 24 s |
 | Rails | pass | 0 s |
 | Interface | pass | 0 s |
 | Member 3's sandbox tests | pass | 0 s |
@@ -106,7 +106,7 @@ The physics interface used by ZZ and Member 3, checked call by call on the Sun, 
 
 ### Member 3's sandbox tests
 
-Member 3's `tests/test_sandbox.py` run with `physics.Physics` in place of their stand-in `dev/fake_physics.FakePhysics`: 32 of 32 passed.
+Member 3's `tests/test_sandbox.py` run with `physics.Physics` in place of their stand-in `dev/fake_physics.FakePhysics`: 36 of 36 passed.
 
 
 ### Speed
@@ -115,9 +115,9 @@ A test system of the Sun, 8 planets and the Moon plus 40 massive and 200 massles
 
 | Speed | Sub-steps per frame | Physics ms per frame | On rails |
 |---|---|---|---|
-| 1 day/s | 1 | 1.8 | 32 of 250 |
-| 30 days/s | 12 | 4.3 | 56 of 250 |
-| 1 year/s | 32 | 6.0 | 130 of 250 |
-| 10 years/s | 32 | 4.5 | 233 of 250 |
+| 1 day/s | 1 | 3.3 | 32 of 250 |
+| 30 days/s | 12 | 3.4 | 56 of 250 |
+| 1 year/s | 32 | 5.8 | 130 of 250 |
+| 10 years/s | 32 | 4.2 | 233 of 250 |
 
 The frame budget at 60 fps is 16.7 ms for everything, drawing included. Measured on the machine that ran the checks; these are information, not pass/fail.

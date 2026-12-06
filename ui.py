@@ -1,0 +1,302 @@
+import logging
+from dataclasses import dataclass
+
+import glfw
+
+import hud
+import sandbox
+
+log = logging.getLogger(__name__)
+
+MARGIN = 12
+BAR_H = 46
+BUTTON_W = 40
+BUTTON_H = 32
+GAP = 6
+SECTION_GAP = 14
+PAD = 10
+PANEL_TOP_GAP = 10
+PANEL_MAX_FRACTION = 0.42
+PANEL_BUTTON_H = 28
+TOOLTIP_GAP = 6
+TOOLTIP_PAD = 4
+
+PANEL = (0.03, 0.04, 0.09, 0.82)
+BORDER = (0.32, 0.36, 0.50, 0.60)
+BUTTON = (0.14, 0.16, 0.24, 0.95)
+BUTTON_HOVER = (0.25, 0.29, 0.42, 1.0)
+BUTTON_PRESSED = (0.36, 0.41, 0.58, 1.0)
+BUTTON_ON = (0.60, 0.42, 0.10, 1.0)
+BUTTON_DISABLED = (0.09, 0.10, 0.14, 0.90)
+TEXT = (0.92, 0.94, 1.0, 1.0)
+TEXT_DIM = (0.46, 0.48, 0.56, 1.0)
+TITLE = (1.0, 1.0, 0.6, 1.0)
+PAUSED = (1.0, 0.78, 0.35, 1.0)
+ICON = (0.96, 0.97, 1.0, 1.0)
+TOOLTIP = (0.0, 0.0, 0.0, 0.88)
+
+ACTIONS = {
+    "slower": (glfw.KEY_COMMA, 0, "Slower (, or -)"),
+    "pause": (glfw.KEY_SPACE, 0, "Pause / play (Space)"),
+    "faster": (glfw.KEY_PERIOD, 0, "Faster (. or +)"),
+    "reverse": (glfw.KEY_R, 0, "Run time backwards / forwards (R)"),
+    "mass_up": (glfw.KEY_M, 0, "Multiply the mass by 10 (M)"),
+    "mass_down": (glfw.KEY_M, glfw.MOD_SHIFT, "Divide the mass by 10 (Shift+M)"),
+    "delete": (glfw.KEY_DELETE, 0, "Delete this body (Delete or X)"),
+}
+
+PANEL_BUTTONS = [("mass_up", "Mass ×10"), ("mass_down", "Mass ×0.1"), ("delete", "Delete")]
+
+
+@dataclass
+class Button:
+    name: str
+    rect: tuple
+    label: str = ""
+    icon: str = ""
+    enabled: bool = True
+    active: bool = False
+    reason: str = ""
+
+    def contains(self, xy):
+        if xy is None:
+            return False
+        x0, y0, x1, y1 = self.rect
+        return x0 <= xy[0] < x1 and y0 <= xy[1] < y1
+
+
+def inside(rect, xy):
+    if xy is None:
+        return False
+    x0, y0, x1, y1 = rect
+    return x0 <= xy[0] < x1 and y0 <= xy[1] < y1
+
+
+def clip_text(atlas, text, limit):
+    if atlas.text_width(text) <= limit:
+        return text
+    while text and atlas.text_width(text + "...") > limit:
+        text = text[:-1]
+    return text + "..."
+
+
+class UIBuilder(hud.QuadBuilder):
+    def tri(self, p0, p1, p2, colour):
+        u, v = self.atlas.solid_uv
+        r, g, b, a = colour
+        for x, y in (p0, p1, p2):
+            self.rows.append((x, y, u, v, r, g, b, a))
+
+    def frame(self, rect, fill, edge):
+        x0, y0, x1, y1 = rect
+        self.rect(x0 - 1, y0 - 1, x1 + 1, y1 + 1, edge)
+        self.rect(x0, y0, x1, y1, fill)
+
+
+def draw_icon(out, icon, cx, cy, colour):
+    if icon == "play":
+        out.tri((cx - 5, cy - 8), (cx - 5, cy + 8), (cx + 8, cy), colour)
+    elif icon == "pause":
+        out.rect(cx - 7, cy - 8, cx - 2, cy + 8, colour)
+        out.rect(cx + 2, cy - 8, cx + 7, cy + 8, colour)
+    elif icon == "faster":
+        out.tri((cx - 10, cy - 7), (cx - 10, cy + 7), (cx, cy), colour)
+        out.tri((cx, cy - 7), (cx, cy + 7), (cx + 10, cy), colour)
+    elif icon == "slower":
+        out.tri((cx + 10, cy - 7), (cx + 10, cy + 7), (cx, cy), colour)
+        out.tri((cx, cy - 7), (cx, cy + 7), (cx - 10, cy), colour)
+
+
+class ControlUI:
+    def __init__(self):
+        self.buttons = []
+        self.panels = []
+        self.hover = None
+        self.pressed = None
+        self.captured = False
+        self.hud = None
+        self.failed = False
+        self._speed_slot = None
+
+    def speed_slot(self, atlas):
+        if self._speed_slot is None:
+            longest = max((f"−{label}/s (×−{rate:,.0f})" for rate, label in sandbox.SPEEDS), key=atlas.text_width)
+            self._speed_slot = atlas.text_width(longest)
+        return self._speed_slot
+
+    def build(self, box, atlas, width, height):
+        out = UIBuilder(atlas)
+        buttons, panels = [], []
+        self.time_bar(out, box, atlas, width, buttons, panels)
+        if box.show_panel and not box.show_help:
+            self.body_panel(out, box, atlas, width, height, buttons, panels)
+        self.buttons, self.panels = buttons, panels
+        for button in buttons:
+            self.draw_button(out, atlas, button)
+        self.tooltip(out, atlas, width, height)
+        return out.array()
+
+    def time_bar(self, out, box, atlas, width, buttons, panels):
+        time = box.time
+        date = time.date_text(seconds=True)
+        speed = time.rate_text()
+        slot = self.speed_slot(atlas)
+        reverse_w = atlas.text_width("Reverse") + 2 * PAD
+        buttons_w = 3 * BUTTON_W + 2 * GAP
+
+        def inner_width(date_w, slot_w):
+            return buttons_w + SECTION_GAP + (date_w + SECTION_GAP if date_w else 0.0) + slot_w + SECTION_GAP + reverse_w
+
+        room = width - 2 * MARGIN - 2 * PAD
+        date_w = atlas.text_width(date)
+        if inner_width(date_w, slot) > room:
+            slot = atlas.text_width(speed)
+        if inner_width(date_w, slot) > room:
+            date = date.replace(" TDB", "")
+            date_w = atlas.text_width(date)
+        if inner_width(date_w, slot) > room:
+            date, date_w = "", 0.0
+        inner = inner_width(date_w, slot)
+        x0 = round(max((width - inner - 2 * PAD) / 2, MARGIN))
+        rect = (x0, MARGIN, x0 + inner + 2 * PAD, MARGIN + BAR_H)
+        out.frame(rect, PANEL, BORDER)
+        panels.append(rect)
+        top = MARGIN + (BAR_H - BUTTON_H) / 2
+        x = x0 + PAD
+        slowest = time.speed_index <= 0
+        fastest = time.speed_index >= len(sandbox.SPEEDS) - 1
+        for name, icon, enabled, reason in (
+                ("slower", "slower", not slowest, "already the slowest speed"),
+                ("pause", "play" if time.paused else "pause", True, ""),
+                ("faster", "faster", not fastest, "already the fastest speed")):
+            buttons.append(Button(name, (x, top, x + BUTTON_W, top + BUTTON_H), icon=icon, enabled=enabled,
+                                  reason=reason))
+            x += BUTTON_W + GAP
+        x += SECTION_GAP - GAP
+        text_y = MARGIN + (BAR_H - atlas.line_height) / 2 + 1
+        if date:
+            out.text(x, text_y, date, TEXT)
+            x += date_w + SECTION_GAP
+        out.text(x + (slot - atlas.text_width(speed)) / 2, text_y, speed, PAUSED if time.paused else TEXT)
+        x += slot + SECTION_GAP
+        buttons.append(Button("reverse", (x, top, x + reverse_w, top + BUTTON_H), label="Reverse",
+                              active=time.direction < 0))
+
+    def body_panel(self, out, box, atlas, width, height, buttons, panels):
+        lines = box.info_lines()
+        labels = [label for _, label in PANEL_BUTTONS]
+        button_widths = [atlas.text_width(label) + 2 * PAD for label in labels]
+        buttons_w = sum(button_widths) + GAP * (len(button_widths) - 1)
+        text_w = max(atlas.text_width(line) for line in lines) if lines else 0.0
+        w = max(min(max(text_w, buttons_w) + 2 * PAD, PANEL_MAX_FRACTION * width), buttons_w + 2 * PAD)
+        x1 = width - MARGIN
+        x0 = x1 - w
+        y0 = MARGIN + BAR_H + PANEL_TOP_GAP
+        room = height - y0 - MARGIN - 2 * PAD - GAP - PANEL_BUTTON_H
+        fits = max(int(room // atlas.line_height), 1)
+        if len(lines) > fits:
+            lines = lines[:max(fits - 1, 1)] + ["..."]
+        y1 = y0 + 2 * PAD + len(lines) * atlas.line_height + GAP + PANEL_BUTTON_H
+        rect = (round(x0), y0, round(x1), round(y1))
+        out.frame(rect, PANEL, BORDER)
+        panels.append(rect)
+        limit = w - 2 * PAD
+        for k, line in enumerate(lines):
+            out.text(x0 + PAD, y0 + PAD + k * atlas.line_height, clip_text(atlas, line, limit),
+                     TITLE if k == 0 else TEXT)
+        i = box.selected
+        published = sandbox.number(box.records[i], "gm")
+        has_mass = published is not None and published > 0.0
+        is_root = int(box.parent_idx[i]) < 0
+        state = {
+            "mass_up": (has_mass, "no published mass: it feels gravity but does not pull"),
+            "mass_down": (has_mass, "no published mass: it feels gravity but does not pull"),
+            "delete": (not is_root, "the root of the scene cannot be deleted"),
+        }
+        x = x0 + PAD
+        top = y1 - PAD - PANEL_BUTTON_H
+        for (name, label), bw in zip(PANEL_BUTTONS, button_widths):
+            enabled, reason = state[name]
+            buttons.append(Button(name, (x, top, x + bw, top + PANEL_BUTTON_H), label=label, enabled=enabled,
+                                  reason=reason))
+            x += bw + GAP
+
+    def draw_button(self, out, atlas, button):
+        hovered = button.contains(self.hover)
+        if not button.enabled:
+            fill = BUTTON_DISABLED
+        elif self.pressed == button.name and hovered:
+            fill = BUTTON_PRESSED
+        elif button.active:
+            fill = BUTTON_ON
+        elif hovered:
+            fill = BUTTON_HOVER
+        else:
+            fill = BUTTON
+        x0, y0, x1, y1 = button.rect
+        out.rect(x0, y0, x1, y1, fill)
+        colour = ICON if button.enabled else TEXT_DIM
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        if button.icon:
+            draw_icon(out, button.icon, cx, cy, colour)
+        else:
+            out.text(cx - atlas.text_width(button.label) / 2, cy - atlas.line_height / 2 + 1, button.label, colour)
+
+    def tooltip(self, out, atlas, width, height):
+        button = self.button_at(self.hover)
+        if button is None:
+            return
+        text = ACTIONS[button.name][2]
+        if not button.enabled and button.reason:
+            text += f": {button.reason}"
+        w = atlas.text_width(text) + 2 * PAD
+        h = atlas.line_height + 2 * TOOLTIP_PAD
+        x = min(max(button.rect[0], MARGIN), width - MARGIN - w)
+        y = button.rect[3] + TOOLTIP_GAP
+        if y + h > height - MARGIN:
+            y = button.rect[1] - TOOLTIP_GAP - h
+        out.rect(x, y, x + w, y + h, TOOLTIP)
+        out.text(x + PAD, y + TOOLTIP_PAD, text, TEXT)
+
+    def contains(self, xy):
+        return any(inside(rect, xy) for rect in self.panels)
+
+    def button_at(self, xy):
+        return next((button for button in self.buttons if button.contains(xy)), None)
+
+    def press(self, xy):
+        if not self.contains(xy):
+            return False
+        button = self.button_at(xy)
+        self.pressed = button.name if button is not None and button.enabled else None
+        self.captured = True
+        return True
+
+    def release(self, xy):
+        if not self.captured:
+            return None
+        name, self.pressed, self.captured = self.pressed, None, False
+        if name is None:
+            return None
+        button = self.button_at(xy)
+        if button is not None and button.name == name and button.enabled:
+            return name
+        log.debug("button %s released outside itself; nothing done", name)
+        return None
+
+    def draw(self, ctx, box, width, height):
+        if self.failed:
+            return
+        try:
+            if self.hud is None:
+                self.hud = hud.Hud(ctx)
+                log.info("time bar and body panel ready")
+            self.hud.draw_rows(width, height, self.build(box, self.hud.atlas, width, height))
+        except Exception:
+            log.exception("time bar and body panel failed; the keys still work and the old panels come back")
+            self.failed = True
+
+    def release_gl(self):
+        if self.hud is not None:
+            self.hud.release()
+            self.hud = None

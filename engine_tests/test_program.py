@@ -92,19 +92,32 @@ class ProgramCase(unittest.TestCase):
 
 
 class StartTests(ProgramCase):
-    def test_starts_on_earth_with_every_body(self):
-        self.assertEqual(len(self.explorer.scene.bodies), 475)
-        self.assertEqual(self.explorer.camera.body.name, main.START_FOCUS)
-        self.in_step(self.explorer)
+    def test_starts_on_the_sun_far_away_at_real_time_with_every_body(self):
+        explorer = main.Explorer(self.ctx)
+        try:
+            self.assertEqual(len(explorer.scene.bodies), 475)
+            self.assertEqual(main.START_FOCUS, "Sun")
+            self.assertEqual(explorer.camera.body.name, "Sun")
+            self.assertAlmostEqual(explorer.camera.orbit.dist / sandbox.AU_KM, main.START_DISTANCE_AU, places=6)
+            self.assertEqual(explorer.camera.orbit.pitch, main.START_PITCH_RAD)
+            self.assertEqual(explorer.camera.orbit.yaw, main.START_YAW_RAD)
+            self.assertEqual(explorer.sandbox.time.rate, 1.0)
+            self.in_step(explorer)
+        finally:
+            explorer.sandbox.release()
 
-    def test_frames_draw_bodies_trails_and_the_panel(self):
+    def test_frames_draw_the_sky_the_time_bar_and_the_body_panel(self):
         pixels = self.frames(3)
         self.assertGreater(int(support.lit(pixels, 30).sum()), 5000)
-        panel = pixels[:HEIGHT // 3, :WIDTH // 3]
+        bar = pixels[:60, :]
+        self.assertGreater(int((bar.min(axis=-1) > 180).sum()), 150)
+        panel = pixels[70:HEIGHT // 2, WIDTH // 2:]
         self.assertGreater(int((panel.min(axis=-1) > 180).sum()), 200)
         self.assertEqual(self.explorer.frames >= 3, True)
-        self.assertIn("Earth", self.explorer.title())
+        self.assertIn(self.explorer.camera.body.name, self.explorer.title())
         self.assertIn("lighting gamma-correct", self.explorer.title())
+        names = [button.name for button in self.explorer.ui.buttons]
+        self.assertEqual(names, ["slower", "pause", "faster", "reverse", "mass_up", "mass_down", "delete"])
 
     def test_positions_stay_equal_to_the_sandbox_while_time_runs(self):
         self.frames(20)
@@ -262,21 +275,125 @@ class KeyTests(ProgramCase):
         explorer = self.explorer
         box = explorer.sandbox
         start = box.selected
-        box.select(box.index_of["Earth"], "test")
-        explorer.sync_focus()
-        explorer.camera.orbit.dist = 1.5e6
-        self.frames(1, dt=0.0)
-        moon = box.index_of["Moon"]
-        camera = sandbox.camera_from_view(box.view)
-        xy, front = sandbox.project(box.world[[moon]] - camera, sandbox.relative_vp(box.view, box.proj), WIDTH, HEIGHT)
-        self.assertTrue(bool(front[0]))
-        self.assertTrue(0 <= xy[0, 0] < WIDTH and 0 <= xy[0, 1] < HEIGHT, xy)
-        explorer.on_button(glfw.MOUSE_BUTTON_LEFT, True, xy[0])
-        explorer.on_button(glfw.MOUSE_BUTTON_LEFT, False, xy[0])
-        self.assertEqual(box.names[box.selected], "Moon")
-        self.assertEqual(explorer.camera.body.name, "Moon")
-        box.select(start, "test")
-        explorer.sync_focus()
+        shown = box.show_panel
+        box.show_panel = False
+        try:
+            box.select(box.index_of["Earth"], "test")
+            explorer.sync_focus()
+            explorer.camera.orbit.dist = 1.5e6
+            self.frames(1, dt=0.0)
+            moon = box.index_of["Moon"]
+            camera = sandbox.camera_from_view(box.view)
+            xy, front = sandbox.project(box.world[[moon]] - camera, sandbox.relative_vp(box.view, box.proj), WIDTH,
+                                        HEIGHT)
+            self.assertTrue(bool(front[0]))
+            self.assertTrue(0 <= xy[0, 0] < WIDTH and 0 <= xy[0, 1] < HEIGHT, xy)
+            self.assertFalse(explorer.ui.contains(tuple(xy[0])))
+            explorer.on_button(glfw.MOUSE_BUTTON_LEFT, True, xy[0])
+            explorer.on_button(glfw.MOUSE_BUTTON_LEFT, False, xy[0])
+            self.assertEqual(box.names[box.selected], "Moon")
+            self.assertEqual(explorer.camera.body.name, "Moon")
+        finally:
+            box.show_panel = shown
+            box.select(start, "test")
+            explorer.sync_focus()
+
+
+class UITests(ProgramCase):
+    def setUp(self):
+        self.frames(1)
+
+    def button(self, name, explorer=None):
+        explorer = explorer or self.explorer
+        return next(button for button in explorer.ui.buttons if button.name == name)
+
+    def click(self, name, explorer=None):
+        explorer = explorer or self.explorer
+        x0, y0, x1, y1 = self.button(name, explorer).rect
+        xy = ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
+        explorer.on_button(glfw.MOUSE_BUTTON_LEFT, True, xy)
+        explorer.on_button(glfw.MOUSE_BUTTON_LEFT, False, xy)
+        self.frames(1, explorer=explorer)
+
+    def test_time_bar_buttons_change_speed_pause_and_direction(self):
+        time = self.explorer.sandbox.time
+        start = time.speed_index
+        self.click("faster")
+        self.assertEqual(time.speed_index, start + 1)
+        self.click("slower")
+        self.assertEqual(time.speed_index, start)
+        paused = time.paused
+        self.click("pause")
+        self.assertEqual(time.paused, not paused)
+        self.assertEqual(self.button("pause").icon, "play" if time.paused else "pause")
+        self.click("pause")
+        self.assertEqual(time.paused, paused)
+        direction = time.direction
+        self.click("reverse")
+        self.assertEqual(time.direction, -direction)
+        self.assertEqual(self.button("reverse").active, time.direction < 0)
+        self.click("reverse")
+        self.assertEqual(time.direction, direction)
+
+    def test_a_disabled_button_does_nothing_and_says_why(self):
+        time = self.explorer.sandbox.time
+        before = time.speed_index
+        time.speed_index = 0
+        try:
+            self.frames(1)
+            slower = self.button("slower")
+            self.assertFalse(slower.enabled)
+            self.assertEqual(slower.reason, "already the slowest speed")
+            self.click("slower")
+            self.assertEqual(time.speed_index, 0)
+        finally:
+            time.speed_index = before
+
+    def test_clicks_and_drags_on_the_bar_do_not_select_or_turn_the_camera(self):
+        explorer = self.explorer
+        selected = explorer.sandbox.selected
+        yaw = explorer.camera.orbit.yaw
+        x0, y0, x1, y1 = self.button("faster").rect
+        xy = (x1 + 20.0, (y0 + y1) / 2.0)
+        self.assertTrue(explorer.ui.contains(xy))
+        self.assertIsNone(explorer.ui.button_at(xy))
+        explorer.on_button(glfw.MOUSE_BUTTON_LEFT, True, xy)
+        explorer.drag(60.0, 0.0)
+        explorer.on_button(glfw.MOUSE_BUTTON_LEFT, False, xy)
+        self.assertEqual(explorer.sandbox.selected, selected)
+        self.assertEqual(explorer.camera.orbit.yaw, yaw)
+        self.assertFalse(explorer.ui.captured)
+
+    def test_body_panel_buttons_change_the_mass_and_delete(self):
+        explorer = main.Explorer(self.ctx)
+        try:
+            box = explorer.sandbox
+            self.frames(1, explorer=explorer)
+            self.assertFalse(self.button("delete", explorer).enabled)
+            jupiter = box.index_of["Jupiter"]
+            box.select(jupiter, "test")
+            explorer.sync_focus()
+            self.frames(1, explorer=explorer)
+            gm = box.current_gm(jupiter)
+            self.click("mass_up", explorer)
+            self.assertAlmostEqual(box.current_gm(box.index_of["Jupiter"]) / gm, 10.0)
+            self.click("mass_down", explorer)
+            self.assertAlmostEqual(box.current_gm(box.index_of["Jupiter"]) / gm, 1.0)
+            box.select(box.index_of["S/2009 S1"], "test")
+            explorer.sync_focus()
+            self.frames(1, explorer=explorer)
+            self.assertFalse(self.button("mass_up", explorer).enabled)
+            self.assertTrue(self.button("delete", explorer).enabled)
+            box.select(box.index_of["Phobos"], "test")
+            explorer.sync_focus()
+            self.frames(1, explorer=explorer)
+            self.click("delete", explorer)
+            self.assertNotIn("Phobos", box.index_of)
+            self.assertEqual(len(explorer.scene.bodies), 474)
+            self.assertEqual(explorer.camera.body.name, "Mars")
+            self.in_step(explorer)
+        finally:
+            explorer.sandbox.release()
 
 
 class EventTests(ProgramCase):

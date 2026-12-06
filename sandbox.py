@@ -19,6 +19,8 @@ AU_KM = 149597870.7
 AU_KM_SOURCE = "IAU 2012 Resolution B2, 1 au = 149 597 870 700 m exactly, read 2026-12-05"
 DAY_S = 86400.0
 JULIAN_YEAR_S = 365.25 * DAY_S
+WEEK_S = 7.0 * DAY_S
+MONTH_S = JULIAN_YEAR_S / 12.0
 TIME_UNITS_SOURCE = "JPL SSD Astrodynamic Parameters (day = 86400 s, Julian year = 365.25 d), read 2026-12-05"
 
 PULLS_ARE_KM_S2 = True
@@ -36,19 +38,18 @@ FIELDS = {
 
 KIND_RANK = {"star": 3, "planet": 2, "asteroid": 1, "moon": 0}
 
-SPEEDS = [
-    (1.0, "1 s"),
-    (60.0, "1 min"),
-    (600.0, "10 min"),
-    (3600.0, "1 h"),
-    (6 * 3600.0, "6 h"),
-    (DAY_S, "1 day"),
-    (7 * DAY_S, "1 week"),
-    (30 * DAY_S, "30 days"),
-    (JULIAN_YEAR_S, "1 year"),
-    (10 * JULIAN_YEAR_S, "10 years"),
+SPEED_UNITS = [
+    (1.0, "s", "s", (1, 2, 5, 10, 30)),
+    (60.0, "min", "min", (1, 2, 5, 10, 30)),
+    (3600.0, "h", "h", (1, 2, 5, 10)),
+    (DAY_S, "day", "days", (1, 2, 5)),
+    (WEEK_S, "week", "weeks", (1, 2)),
+    (MONTH_S, "month", "months", (1, 2, 5)),
+    (JULIAN_YEAR_S, "year", "years", (1, 2, 5, 10)),
 ]
-DEFAULT_SPEED = 5
+SPEEDS = [(count * unit_s, f"{count} {one if count == 1 else many}")
+          for unit_s, one, many, counts in SPEED_UNITS for count in counts]
+DEFAULT_SPEED = 0
 MAX_REAL_DT = 0.1
 
 MASS_STEP = 10.0
@@ -101,6 +102,13 @@ HELP = [
     ("I", "info panel on / off"),
     ("H", "show / hide this list"),
 ]
+
+
+def speed_index(label):
+    for i, (_, name) in enumerate(SPEEDS):
+        if name == label:
+            return i
+    raise ValueError(f"no time speed called {label!r}")
 
 
 def field(record, key, default=None):
@@ -327,20 +335,22 @@ class TimeControl:
         self.direction = -self.direction
         log.info("time direction %s", "forwards" if self.direction > 0 else "backwards")
 
-    def date_text(self):
+    def date_text(self, seconds=False):
         try:
-            return (self.start + timedelta(seconds=self.t)).strftime("%Y-%m-%d %H:%M TDB")
+            return (self.start + timedelta(seconds=self.t)).strftime("%Y-%m-%d %H:%M:%S TDB" if seconds
+                                                                     else "%Y-%m-%d %H:%M TDB")
         except OverflowError:
             return f"start {self.t / JULIAN_YEAR_S:+.1f} yr"
 
+    def rate_text(self):
+        rate, label = SPEEDS[self.speed_index]
+        sign = "−" if self.direction < 0 else ""
+        return f"{sign}{label}/s (×{sign}{rate:,.0f})"
+
     def speed_text(self):
-        label = SPEEDS[self.speed_index][1]
-        sign = "−" if self.direction < 0 else "+"
-        text = f"{sign}{label}/s"
-        if self.direction < 0:
-            text += " reverse"
+        text = self.rate_text()
         if self.paused:
-            text = f"paused ({text})"
+            text = f"paused, {text}"
         return text
 
 
@@ -358,6 +368,7 @@ class Sandbox:
         self.show_arrows = True
         self.show_panel = True
         self.show_help = False
+        self.ui_panels = False
         self.message = ""
         self.message_until = 0.0
         self.clock = 0.0
@@ -634,7 +645,7 @@ class Sandbox:
             shown = ", ".join(nearby[:4]) + (f" +{len(nearby) - 4}" if len(nearby) > 4 else "")
             rails_line += f" (here: {shown})"
         lines = [
-            f"{self.time.date_text()}   time {self.time.speed_text()}",
+            None if self.ui_panels else f"{self.time.date_text()}   time {self.time.speed_text()}",
             rails_line,
             f"trails: {TRAIL_MODES[self.trail_mode]}   arrows: {'on' if self.show_arrows else 'off'}   H: controls",
         ]
@@ -761,7 +772,7 @@ class Sandbox:
 
     def hud_blocks(self):
         blocks = []
-        if self.show_panel:
+        if self.show_panel and not self.ui_panels:
             blocks.append({"lines": self.info_lines(), "anchor": "tl", "colours": {0: (1.0, 1.0, 0.6, 1.0)}})
         blocks.append({"lines": self.status_lines(), "anchor": "bl"})
         if self.show_help:
@@ -770,7 +781,7 @@ class Sandbox:
         return blocks
 
     def console_fallback(self):
-        text = "\n".join(self.info_lines() + self.status_lines())
+        text = "\n".join(line for line in self.info_lines() + self.status_lines() if line is not None)
         if text != self._console_text and self.clock - self._console_at >= CONSOLE_PERIOD_S:
             print(text, flush=True)
             self._console_text = text

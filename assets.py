@@ -94,6 +94,13 @@ SHAPES = {
 TEXTURES = {name: entry._replace(note=entry.note + "; " + FETCHED) for name, entry in TEXTURES.items()}
 SHAPES = {name: entry._replace(note=entry.note + "; " + FETCHED) for name, entry in SHAPES.items()}
 
+SKY = Texture("starmap_2020_4k.jpg", "https://svs.gsfc.nasa.gov/4851",
+              "NASA/Goddard Space Flight Center Scientific Visualization Studio, Deep Star Maps 2020 by Ernie "
+              "Wright, starmap_2020_4k.exr (4096x2048); Gaia DR2 data ESA/Gaia/DPAC",
+              "plate carree in ICRF/J2000 right ascension and declination, centred on 0h with right ascension "
+              "increasing to the left, north up; NASA's linear values encoded to 8-bit sRGB with no other change; "
+              "file downloaded 2026-12-06")
+
 ELLIPSOIDS = {
     "Pallas": Ellipsoid((568.0, 532.0, 448.0), SBDB + "2 extent; " + READ),
     "Psyche": Ellipsoid((278.0, 238.0, 171.0), SBDB + "16 extent; " + READ),
@@ -190,10 +197,12 @@ def check_files():
     for name, entry in SHAPES.items():
         if not (SHAPE_DIR / entry.file).is_file():
             missing.append(f"{name}: shapes/{entry.file}")
+    if not (TEXTURE_DIR / SKY.file).is_file():
+        missing.append(f"background: textures/{SKY.file}")
     for item in missing:
         log.error("asset file missing: %s", item)
-    log.info("asset catalogue: %d maps, %d shape models, ring tables for %s; %d files missing",
-             len(TEXTURES), len(SHAPES), ", ".join(RINGS), len(missing))
+    log.info("asset catalogue: %d maps, %d shape models, a background star map, ring tables for %s; "
+             "%d files missing", len(TEXTURES), len(SHAPES), ", ".join(RINGS), len(missing))
     return missing
 
 
@@ -209,6 +218,7 @@ def describe():
         lines.append(f"{name}: geometric albedo {entry.value:g} from {entry.source}")
     for name, bands in RINGS.items():
         lines.append(f"{name}: {len(bands)} ring bands from {RING_SOURCES[name]}")
+    lines.append(f"background: textures/{SKY.file} ({SKY.credit}; {SKY.note}) from {SKY.source}")
     lines.append(f"mapped moons keep 0 longitude toward their planet, following {LOCK_SOURCE}")
     lines.append(f"depth demo shell: a sphere of {EARTH_CORE_RADIUS_KM:g} km inside {SHELL_BODY} from "
                  f"{EARTH_CORE_SOURCE}")

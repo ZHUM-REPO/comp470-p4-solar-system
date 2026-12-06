@@ -8,7 +8,7 @@ This part covers everything the user does to the simulation and every on-screen 
 
 ## Time controls
 
-Time runs at one of ten speeds, from 1 simulated second to 10 years per real second. The default is 1 day per second. Each frame, the simulated step is *Δt_sim = direction × speed × Δt_real*, where *Δt_real* is capped at 0.1 s so a stalled frame cannot cause a huge jump. Space pauses (the step is zero and `advance` is not called), and R flips the direction. Running backwards is meaningful because the leapfrog integrator is time-reversible (Hairer, Lubich and Wanner, 2003). With the harness's leapfrog stand-in, 5 simulated days forwards and then 5 days backwards returned every body to its start within 10⁻⁸ km. The date is shown as start date + simulated seconds, in TDB, the time scale of the Horizons vectors.
+Time runs at one of 26 speeds, from 1 simulated second to 10 years per real second, in steps of 1, 2 and 5 within each unit (seconds, minutes, hours, days, weeks, months, years). The default is real time, 1 s/s. (ZZ changed both on 6 December 2026; this part first had ten speeds with a default of 1 day per second.) Each frame, the simulated step is *Δt_sim = direction × speed × Δt_real*, where *Δt_real* is capped at 0.1 s so a stalled frame cannot cause a huge jump. Space pauses (the step is zero and `advance` is not called), and R flips the direction. Running backwards is meaningful because the leapfrog integrator is time-reversible (Hairer, Lubich and Wanner, 2003). With the harness's leapfrog stand-in, 5 simulated days forwards and then 5 days backwards returned every body to its start within 10⁻⁸ km. The date is shown as start date + simulated seconds, in TDB, the time scale of the Horizons vectors.
 
 ## Selecting a body
 

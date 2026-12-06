@@ -15,6 +15,7 @@ from OpenGL import GL
 import assets
 import bodies
 import sandbox
+import ui
 from common import App
 from physics import Physics
 from assets import SHELL_BODY
@@ -23,7 +24,10 @@ from scene import Scene
 
 LOG_PATH = Path(__file__).resolve().with_name("solar_system.log")
 TITLE = "Solar System Explorer"
-START_FOCUS = "Earth"
+START_FOCUS = "Sun"
+START_DISTANCE_AU = 80.0
+START_PITCH_RAD = 0.6
+START_YAW_RAD = 3.74
 SLOW_FRAME_S = 0.25
 SLOW_FRAME_LOG_GAP_S = 5.0
 STATS_EVERY_S = 30.0
@@ -31,7 +35,9 @@ GL_CHECK_EVERY = 600
 ENGINE_HELP = [
     ("", ""),
     ("Left drag", "turn the camera around the selected body"),
-    ("Scroll", "zoom in / out"),
+    ("Scroll", "zoom in / out (eased)"),
+    ("Click the time bar", "slower, pause / play, faster, reverse"),
+    ("Click the body panel", "mass x10 / x0.1, delete"),
     ("G", "lighting: gamma-correct / naive"),
     ("L", "sunlight: inverse-square fall-off / flat"),
     ("O", "ring optical depth shown x1 / x100 / x10000"),
@@ -125,6 +131,9 @@ class Explorer:
         self.last_slow_log = -SLOW_FRAME_LOG_GAP_S
         self.slow_frames = 0
         self.gl_errors = 0
+        self.fb_size = (1, 1)
+        self.win_size = (1, 1)
+        self.ui = ui.ControlUI()
         missing = assets.check_files()
         if missing:
             log.warning("%d map or shape files are missing; those bodies are drawn plain", len(missing))
@@ -134,6 +143,7 @@ class Explorer:
         log.info("loaded %d bodies for %s", len(records), bodies.START_DATE)
         self.physics = Physics(records, states)
         self.sandbox = sandbox.Sandbox(self.physics, records, bodies.START_EPOCH, on_change=self.on_sandbox_event)
+        self.sandbox.ui_panels = True
         extend_help()
         self.renderer = Renderer(ctx)
         self.scene = Scene.from_records(self.sandbox.records, self.sandbox.local, self.physics.local_velocities())
@@ -145,6 +155,8 @@ class Explorer:
         else:
             self.sandbox.select(start, "start")
         self.sync_focus()
+        if start is not None:
+            self.camera.look_from(START_DISTANCE_AU * sandbox.AU_KM, yaw=START_YAW_RAD, pitch=START_PITCH_RAD)
         log.info("ready: %d bodies, focus %s", len(self.scene.bodies), self.camera.body.name)
 
     def sync_focus(self):
@@ -185,12 +197,37 @@ class Explorer:
         self.sync_focus()
 
     def drag(self, dx, dy):
+        if self.ui.captured:
+            return
         self.camera.drag(dx, dy)
+
+    def hover(self, x, y):
+        self.ui.hover = self.to_framebuffer((x, y))
+
+    def to_framebuffer(self, cursor):
+        sx = self.fb_size[0] / max(self.win_size[0], 1)
+        sy = self.fb_size[1] / max(self.win_size[1], 1)
+        return float(cursor[0]) * sx, float(cursor[1]) * sy
+
+    def run_ui_action(self, name):
+        key, mods, what = ui.ACTIONS[name]
+        log.info("button: %s", what)
+        if self.sandbox.on_key(key, glfw.PRESS, mods):
+            self.sync_focus()
 
     def zoom(self, dy):
         self.camera.zoom(dy)
 
     def on_button(self, button, pressed, cursor):
+        if button == glfw.MOUSE_BUTTON_LEFT:
+            xy = self.to_framebuffer(cursor)
+            if pressed and self.ui.press(xy):
+                return
+            if not pressed and self.ui.captured:
+                name = self.ui.release(xy)
+                if name is not None:
+                    self.run_ui_action(name)
+                return
         action = glfw.PRESS if pressed else glfw.RELEASE
         if self.sandbox.on_mouse_button(button, action, 0, (float(cursor[0]), float(cursor[1]))):
             self.sync_focus()
@@ -231,6 +268,7 @@ class Explorer:
         self.renderer.toggle_depth_demo()
 
     def update(self, dt):
+        self.camera.update(dt)
         self.sandbox.frame(dt)
         if len(self.sandbox.local) != len(self.scene.bodies):
             self.rebuild_scene("body counts differ")
@@ -259,9 +297,13 @@ class Explorer:
         width, height = int(fb_size[0]), int(fb_size[1])
         if width <= 0 or height <= 0:
             return False
+        self.fb_size = (width, height)
+        self.win_size = tuple(win_size) if win_size is not None else (width, height)
         self.renderer.draw(self.scene, self.camera, self.sandbox.time.t, (width, height))
-        self.sandbox.draw(self.camera.world_view(), self.renderer.proj, (width, height),
-                          win_size if win_size is not None else (width, height), self.ctx)
+        self.sandbox.draw(self.camera.world_view(), self.renderer.proj, (width, height), self.win_size, self.ctx)
+        self.ui.draw(self.ctx, self.sandbox, width, height)
+        if self.ui.failed and self.sandbox.ui_panels:
+            self.sandbox.ui_panels = False
         self.frames += 1
         if self.frames == 1 or self.frames % GL_CHECK_EVERY == 0:
             self.check_gl()
@@ -310,6 +352,7 @@ class Window(App):
             log.warning("the depth-step formula assumes %d bits but this window has %d", DEPTH_BITS, depth_bits)
 
     def on_cursor(self, x, y, dx, dy):
+        self.explorer.hover(x, y)
         if glfw.MOUSE_BUTTON_LEFT in self.buttons:
             self.explorer.drag(dx, dy)
 

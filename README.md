@@ -29,7 +29,7 @@ If `python` is not found, use `python3` on macOS and Linux, or `py` on Windows.
 
 Python 3.10 reached its end of life in October 2026. The project still runs on it, but Python 3.12 to 3.14 is a better choice.
 
-The program opens on Earth on **1 January 2025, 00:00 TDB** with time running at 1 day per real second. Press **H** for the list of controls. Everything the program does is written to `solar_system.log` (see [Logs](#logs)).
+The program opens on the Sun, about 80 AU away, on **1 January 2025, 00:00 TDB**, with time running at real speed (1 s/s). Use the time bar at the top to speed it up, and press **H** for the list of controls. Everything the program does is written to `solar_system.log` (see [Logs](#logs)).
 
 To run every check and the program in one go and get one file that says what passed:
 
@@ -47,19 +47,21 @@ The same list is on screen when you press H.
 |---|---|
 | Left click | Select the nearest body (dot) on screen; a drag of more than 4 pixels does not count as a click |
 | Left drag | Turn the camera around the selected body |
-| Scroll | Zoom in / out (no closer than 1.2 radii) |
+| Scroll | Zoom in / out, eased over about a fifth of a second (no closer than 1.2 radii) |
+| Time bar (top) | Click: slower, pause / play, faster, reverse; it shows the date and the speed, e.g. "2 days/s (×172,800)" |
+| Body panel (right) | Click: mass ×10, mass ×0.1, delete; it shows the selected body's numbers. Greyed buttons do not apply to this body, and hovering any button says why |
 | Tab / Shift+Tab | Select the next / previous body |
 | Backspace | Select the parent of the selected body (moon → planet → Sun) |
 | Home | Select the Sun |
 | Space | Pause / resume time |
-| `.` or `+` | Time faster (1 s, 1 min, 10 min, 1 h, 6 h, 1 day, 1 week, 30 days, 1 year, 10 years per real second) |
+| `.` or `+` | Time faster, in steps of 1, 2, 5, 10, 30 s/s, then 1, 2, 5, 10, 30 min/s, 1, 2, 5, 10 h/s, 1, 2, 5 days/s, 1, 2 weeks/s, 1, 2, 5 months/s (a month is 1/12 of a 365.25-day year) and 1, 2, 5, 10 years/s |
 | `,` or `-` | Time slower |
 | R | Reverse time (the simulation runs backwards and retraces its path) |
 | M / Shift+M | Multiply / divide the selected body's mass by 10 |
 | Delete or X | Delete the selected body (its moons move to its parent) |
 | T | Orbit trails: off / selected system / all bodies |
 | A | Gravity arrows on / off |
-| I | Info panel on / off |
+| I | Body panel on / off |
 | H | Show / hide the controls list |
 | G | Lighting: gamma-correct / naive |
 | L | Sunlight: inverse-square fall-off / flat |
@@ -71,8 +73,10 @@ The same list is on screen when you press H.
 ## What is on screen
 
 - **Bodies:** a body with a measured size is drawn as a sphere (or its shape model) once its radius covers 2 pixels on screen; smaller ones, and bodies with no measured size, are coloured dots. Dots hidden behind a nearer sphere are not drawn.
-- **Info panel (top left):** the selected body's name, parent, mass, GM, size, rotation period, speed and distance relative to its parent, "N-body" or "on rails", and the pull of every massive body on it in newtons (m/s² for a massless body).
-- **Status bar (bottom left):** the simulated date (TDB), speed and direction, how many bodies are on rails, and the trail and arrow settings.
+- **Time bar (top):** slower, pause / play and faster buttons, the simulated date and time (TDB), the speed with its multiplier (minus when time runs backwards, amber when paused), and the reverse button (amber while time runs backwards).
+- **Body panel (right):** the selected body's name, parent, mass, GM, size, rotation period, speed and distance relative to its parent, "N-body" or "on rails", and the pull of every massive body on it in newtons (m/s² for a massless body), with buttons for mass ×10, mass ×0.1 and delete.
+- **Status bar (bottom left):** how many bodies are on rails, the trail and arrow settings, and short messages.
+- **Background:** NASA's star map of the whole sky (see below), turned into the program's ecliptic frame, so the Milky Way and the constellations sit where they are in the real sky.
 - **Arrows and labels:** one arrow per massive body pulling on the selected body, with log-scale lengths; labels name the selected body's system.
 - **Window title:** date, speed, selected body, on-rails count, lighting mode, and the near plane with the depth step d²/(near·2²⁴) at the camera's distance d from the selected body's surface. With the depth demo on, the demo readout comes first.
 
@@ -91,11 +95,12 @@ The same list is on screen when you press H.
 - **Maps:** NASA surface maps for the 8 planets and 20 moons (Blue Marble for Earth, MESSENGER for Mercury, Magellan radar for Venus, LROC for the Moon, Cassini for Jupiter, NASA/JPL maps for the rest). Saturn's and Neptune's maps have their colours matched to NASA spacecraft photos, and Uranus has one colour taken from Voyager 2's view; `derive_maps.py` rebuilds these from the NASA files. Areas no spacecraft has seen stay black, as in NASA's maps.
 - **Shapes:** NASA shape models of Bennu, Ceres, Itokawa and Vesta, scaled to their measured size; Pallas, Psyche, Ryugu and Didymos are ellipsoids with JPL's measured axes and albedo.
 - **Rings:** the rings of Jupiter, Saturn, Uranus and Neptune band by band from NASA's ring fact sheets (radii, optical depth, albedo). Saturn's and Uranus's rings cast shadows on the planet, and the planets shadow their rings.
+- **Background:** NASA's Deep Star Maps 2020 (`textures/starmap_2020_4k.jpg`), 1.7 billion stars from the Hipparcos-2, Tycho-2 and Gaia DR2 catalogues plotted over the whole sky. Our own shader turns each pixel's view direction from the ecliptic frame into J2000 right ascension and declination (obliquity 84,381.448″) and reads the map there, so the background never moves with distance, only with the camera's direction.
 - **Orientation:** every body with a published pole (right ascension and declination at J2000) is tilted to it and turns with its sidereal rotation period. The 20 moons with maps keep the centre of their map, 0° longitude, toward their planet as they orbit, with their pole square to the orbit on the side toward the ecliptic north, so the Moon shows Earth its familiar near side. The IAU report on cartographic coordinates (2015) defines Io's 0° meridian by the mean direction of Jupiter; the same rule is used for the other 19.
 
 ### Map and model credits
 
-Every file in `textures/` and `shapes/` is NASA's. `assets.py` records the source of each one, and `solar_system.log` lists them at start-up. The maps are read with 0° longitude in the middle and east to the right. With that reading the program shows the full Moon of 13 January 2025 with its familiar near side toward Earth, and Iapetus with its dark side leading, as Cassini saw it.
+Every file in `textures/` and `shapes/` is NASA's, including the background star map. `assets.py` records the source of each one, and `solar_system.log` lists them at start-up. The maps are read with 0° longitude in the middle and east to the right. With that reading the program shows the full Moon of 13 January 2025 with its familiar near side toward Earth, and Iapetus with its dark side leading, as Cassini saw it.
 
 | Body | File | Source |
 |---|---|---|
@@ -114,6 +119,7 @@ Every file in `textures/` and `shapes/` is NASA's. `assets.py` records the sourc
 | Triton | `triton.jpg` | NASA/JPL-Caltech, NASA 3D Resources (80% unimaged, black) |
 | Ceres, Vesta, Bennu, Itokawa | `shapes/*_vtad.glb` | NASA Visualization Technology Applications and Development 3D models (science.nasa.gov/3d-resources), scaled to the JPL Small-Body Database diameter; their textures are scaled to the body's geometric albedo (Itokawa has none listed) |
 | Pallas, Psyche, Ryugu, Didymos | ellipsoids | JPL Small-Body Database extent as the three axes, grey at its geometric albedo |
+| Background (whole sky) | `starmap_2020_4k.jpg` | NASA/Goddard Space Flight Center Scientific Visualization Studio, Deep Star Maps 2020 by Ernie Wright (svs.gsfc.nasa.gov/4851), with Gaia DR2 data from ESA/Gaia/DPAC; `starmap_2020_4k.exr` with NASA's linear values encoded to 8-bit sRGB and no other change |
 | Rings of Jupiter, Saturn, Uranus, Neptune | tables in `assets.py` | NASA NSSDCA ring fact sheets; where a sheet gives a range, the middle is used, and rings listed without a width are not drawn |
 
 `textures/saturn.jpg` and `textures/neptune.jpg` are the original NASA maps that `derive_maps.py` calibrates. To rebuild the resampled, calibrated and uniform maps from the NASA downloads: `python derive_maps.py <folder with the downloads>`.

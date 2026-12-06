@@ -1,13 +1,18 @@
 import logging
+import math
+import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 from engine_tests import support
 
 import assets
-from render import DEPTH_BITS, FAR_KM, FOV, FocusCamera, Renderer, depth_step
-from scene import Body, Scene
+import sky
+from render import DEPTH_BITS, FAR_KM, FOV, ZOOM_STEP, FocusCamera, Renderer, depth_step
+from scene import ECLIPTIC_OBLIQUITY_DEG, Body, Scene
 
 log = logging.getLogger(__name__)
 WIDTH, HEIGHT = support.SIZE
@@ -26,6 +31,8 @@ class RenderCase(unittest.TestCase):
             raise unittest.SkipTest("no OpenGL context available")
         cls.canvas = support.Canvas(cls.ctx)
         cls.renderer = Renderer(cls.ctx)
+        cls.star_map = cls.renderer.sky
+        cls.renderer.sky = None
 
     @classmethod
     def tearDownClass(cls):
@@ -170,6 +177,108 @@ class LookTests(RenderCase):
             y = int((1.0 - clip[1] / clip[3]) * 0.5 * HEIGHT)
             wanted = np.round(np.array(body.dot_color) * 255.0)
             np.testing.assert_allclose(pixels[y, x], wanted, atol=2, err_msg=name)
+
+
+class SkyTests(RenderCase):
+    def test_world_directions_map_to_right_ascension_and_declination(self):
+        ra, dec = sky.ra_dec((1.0, 0.0, 0.0))
+        self.assertAlmostEqual(ra % 360.0, 0.0, places=9)
+        self.assertAlmostEqual(dec, 0.0, places=9)
+        ra, dec = sky.ra_dec((0.0, 1.0, 0.0))
+        self.assertAlmostEqual(ra, 270.0, places=9)
+        self.assertAlmostEqual(dec, 90.0 - ECLIPTIC_OBLIQUITY_DEG, places=9)
+        self.assertEqual(sky.map_uv(0.0, 0.0), (0.5, 0.5))
+        u, v = sky.map_uv(90.0, 45.0)
+        self.assertAlmostEqual(u, 0.25)
+        self.assertAlmostEqual(v, 0.25)
+
+    def test_nasa_star_map_loads_and_fills_the_background(self):
+        self.assertIsNotNone(self.star_map)
+        self.assertEqual(self.star_map.size, (4096, 2048))
+        renderer = self.renderer
+        renderer.sky = self.star_map
+        try:
+            camera = FocusCamera(yaw=0.3, pitch=0.2)
+            pixels = self.frame(Scene(), camera)
+        finally:
+            renderer.sky = None
+        self.assertGreater(float(pixels.mean()), 5.0)
+        self.assertGreater(int(support.lit(pixels, 60).sum()), 1000)
+
+    def test_shader_follows_the_map_convention(self):
+        width, height = 512, 256
+        u = (np.arange(width) + 0.5) / width
+        v = (np.arange(height) + 0.5) / height
+        image = np.zeros((height, width, 3), dtype=np.uint8)
+        image[..., 0] = np.round(u * 255.0)[None, :]
+        image[..., 1] = np.round(v * 255.0)[:, None]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "gradient.png"
+            Image.fromarray(image).save(path)
+            gradient = sky.Sky(self.ctx, path)
+        renderer = self.renderer
+        renderer.sky = gradient
+        try:
+            camera = FocusCamera(yaw=2.0, pitch=0.5)
+            pixels = self.frame(Scene(), camera)
+        finally:
+            renderer.sky = None
+            gradient.release()
+        w, h = support.SIZE
+        rotation = np.asarray(camera.view(), dtype=np.float64)[:3, :3]
+        tan_y = math.tan(math.radians(FOV) / 2.0)
+        tan_x = tan_y * w / h
+        checked = 0
+        for px, py in [(x, y) for x in (60, 190, 320, 450, 580) for y in (60, 180, 300, 420)]:
+            ndc_x = (px + 0.5) / w * 2.0 - 1.0
+            ndc_y = 1.0 - (py + 0.5) / h * 2.0
+            ray = rotation.T @ np.array([ndc_x * tan_x, ndc_y * tan_y, -1.0])
+            want_u, want_v = sky.map_uv(*sky.ra_dec(ray))
+            if not 0.05 < want_u < 0.95:
+                continue
+            got_u, got_v = pixels[py, px, 0] / 255.0, pixels[py, px, 1] / 255.0
+            self.assertAlmostEqual(got_u, want_u, delta=0.02, msg=f"u at pixel {px},{py}")
+            self.assertAlmostEqual(got_v, want_v, delta=0.02, msg=f"v at pixel {px},{py}")
+            checked += 1
+        self.assertGreaterEqual(checked, 8)
+
+
+class ZoomTests(unittest.TestCase):
+    def test_scroll_eases_toward_its_target_instead_of_jumping(self):
+        scene = support.small_scene({"Sun", "Earth"})
+        camera = FocusCamera()
+        camera.focus(scene.get("Earth"), 40.0)
+        start = camera.orbit.dist
+        camera.zoom(1.0)
+        self.assertEqual(camera.orbit.dist, start)
+        camera.update(1.0 / 60.0)
+        first = camera.orbit.dist
+        self.assertLess(first, start)
+        self.assertGreater(first, ZOOM_STEP * start)
+        for _ in range(120):
+            camera.update(1.0 / 60.0)
+        self.assertAlmostEqual(camera.orbit.dist, ZOOM_STEP * start, delta=1e-6 * start)
+        camera.zoom(-2.5)
+        for _ in range(120):
+            camera.update(1.0 / 60.0)
+        self.assertAlmostEqual(camera.orbit.dist, ZOOM_STEP ** -1.5 * start, delta=1e-6 * start)
+
+    def test_a_distance_set_from_outside_is_kept(self):
+        scene = support.small_scene({"Sun", "Earth"})
+        camera = FocusCamera()
+        camera.focus(scene.get("Earth"), 4.0)
+        camera.orbit.dist = 5.0e5
+        camera.update(1.0 / 60.0)
+        self.assertEqual(camera.orbit.dist, 5.0e5)
+
+    def test_look_from_sets_distance_and_angle(self):
+        scene = support.small_scene({"Sun", "Earth"})
+        camera = FocusCamera()
+        camera.focus(scene.get("Sun"))
+        camera.look_from(1.0e10, pitch=0.6)
+        camera.update(1.0)
+        self.assertEqual(camera.orbit.dist, 1.0e10)
+        self.assertEqual(camera.orbit.pitch, 0.6)
 
 
 class DepthTests(RenderCase):
