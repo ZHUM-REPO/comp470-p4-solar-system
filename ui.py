@@ -6,6 +6,7 @@ import glfw
 import facts
 import hud
 import sandbox
+import solar
 
 log = logging.getLogger(__name__)
 
@@ -73,11 +74,22 @@ def inside(rect, xy):
     return x0 <= xy[0] < x1 and y0 <= xy[1] < y1
 
 
+SOURCE_WORDS = {"observed": "NOAA, observed", "predicted": "NOAA forecast", "repeat": "cycle 25 repeated"}
+
+
+def sunspot_line(box):
+    when = solar.when_from(box.time.start, box.time.t)
+    return f"  now: sunspot number {solar.sunspot_number(when):.0f} ({SOURCE_WORDS[solar.from_data(when)]})"
+
+
 def panel_lines(box):
     lines = box.info_lines()
-    extra = facts.panel_lines(box.names[box.selected])
+    name = box.names[box.selected]
+    extra = facts.panel_lines(name)
     if not extra:
         return lines, None
+    if box.kinds[box.selected] == "star" and name == "Sun":
+        extra = extra + [sunspot_line(box)]
     k = lines.index("") if "" in lines else len(lines)
     return lines[:k] + [""] + extra + lines[k:], k + 1
 

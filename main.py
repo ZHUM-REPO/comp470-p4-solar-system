@@ -17,6 +17,7 @@ import bodies
 import facts
 import orbits
 import sandbox
+import solar
 import ui
 from common import App
 from physics import Physics
@@ -154,6 +155,8 @@ class Explorer:
             log.debug("asset: %s", line)
         for line in facts.describe():
             log.debug("fact: %s", line)
+        for line in solar.describe():
+            log.debug("solar data: %s", line)
         self.clock = 0.0
         self.restart_until = None
         self.restarts = 0
@@ -173,6 +176,8 @@ class Explorer:
 
     def start_world(self, world):
         self.physics, self.sandbox, self.scene = world
+        stars = self.scene.stars()
+        self.sunspots = solar.Sunspots(stars[0].radius_eq if stars and stars[0].has_size else 695700.0)
         self.orbits = orbits.OrbitRings()
         self.show_small = False
         self.camera = FocusCamera()
@@ -432,6 +437,7 @@ class Explorer:
         self.win_size = tuple(win_size) if win_size is not None else (width, height)
         self.prepare_view(ui_scale)
         self.renderer.fx_time = self.clock
+        self.update_sun()
         self.renderer.draw(self.scene, self.camera, self.sandbox.time.t, (width, height))
         visible = self.renderer.visible
         self.sandbox.drawn = visible if len(visible) == len(self.sandbox.names) else None
@@ -445,6 +451,19 @@ class Explorer:
         if self.frames == 1 or self.frames % GL_CHECK_EVERY == 0:
             self.check_gl()
         return True
+
+    def update_sun(self):
+        if not self.renderer.star_fx:
+            self.renderer.set_solar([], (0.0, 0.0, 0.0, 0.0))
+            return
+        when = solar.when_from(self.sandbox.time.start, self.sandbox.time.t)
+        try:
+            spots = self.sunspots.spots(when)
+        except Exception:
+            log.exception("sunspots failed at %s; the Sun is drawn without them from now on", when)
+            self.renderer.star_fx = False
+            return
+        self.renderer.set_solar(spots, (0.0, 0.0, 0.0, 0.0))
 
     def check_gl(self):
         error = self.ctx.error

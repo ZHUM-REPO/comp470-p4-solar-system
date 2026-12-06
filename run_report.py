@@ -53,7 +53,7 @@ def suites(frames):
         Suite("Depth buffer bits", "evidence/depth_bits.py", [python, "evidence/depth_bits.py"],
               "evidence/evidence.log", None, True, r"^Depth buffer: .*$"),
         Suite("Engine tests", "main.py, scene.py, render.py, shading.py, assets.py, sky.py, ui.py, orbits.py, "
-              "facts.py, derive_maps.py, engine_tests/",
+              "facts.py, solar.py, derive_maps.py, engine_tests/",
               [python, "-m", "unittest", "discover", "-s", "engine_tests", "-t", "."],
               "engine_tests/engine_tests.log", None, False, "unittest"),
         Suite("Program run", "main.py (the whole program)", [python, "main.py", "--frames", str(frames)],

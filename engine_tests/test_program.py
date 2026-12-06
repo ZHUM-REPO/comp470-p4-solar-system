@@ -7,6 +7,7 @@ import numpy as np
 
 from engine_tests import support
 
+import facts
 import hud
 import main
 import render
@@ -480,6 +481,7 @@ class UITests(ProgramCase):
             self.assertEqual(lines[header], "the real Sun (NASA Sun Fact Sheet):")
             self.assertIn("  surface: 5,772 K (5,499 \u00b0C)", lines)
             self.assertIn("  sunspot cycle: 11.4 years", lines)
+            self.assertRegex(lines[header + len(facts.FACTS["Sun"]) + 1], r"^  now: sunspot number \d+ \(NOAA, observed\)$")
             pulls = next(k for k, line in enumerate(lines) if line.startswith("gravity on"))
             self.assertLess(header, pulls)
             self.assertEqual(lines[header - 1], "")
@@ -665,6 +667,29 @@ class SunSurfaceTests(ProgramCase):
         finally:
             if not explorer.renderer.star_fx:
                 self.press(glfw.KEY_F)
+            box.select(start, "test")
+            explorer.sync_focus()
+
+    def test_spots_darken_the_sun_where_they_are(self):
+        explorer = self.explorer
+        box = explorer.sandbox
+        start = box.selected
+        real = explorer.sunspots
+        try:
+            box.select(box.index_of["Sun"], "test")
+            explorer.sync_focus()
+            explorer.camera.look_from(2.6 * 695700.0, yaw=0.3, pitch=0.2)
+            explorer.camera.update(1.0)
+            explorer.sunspots = types.SimpleNamespace(spots=lambda when: [])
+            plain = self.sun_patch(10.0)
+            sun = explorer.scene.get("Sun")
+            toward = np.asarray(explorer.camera.eye(), dtype=float)
+            toward = sun.orientation(box.time.t)[:3, :3].T @ (toward / np.linalg.norm(toward))
+            explorer.sunspots = types.SimpleNamespace(spots=lambda when: [(*toward, 0.8)])
+            spotted = self.sun_patch(10.0)
+            self.assertLess(float(spotted.mean()), 0.8 * float(plain.mean()))
+        finally:
+            explorer.sunspots = real
             box.select(start, "test")
             explorer.sync_focus()
 
