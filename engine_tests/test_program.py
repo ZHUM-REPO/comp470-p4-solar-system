@@ -1,6 +1,7 @@
 import logging
 import types
 import unittest
+from datetime import datetime, timedelta
 
 import glfw
 import numpy as np
@@ -12,6 +13,7 @@ import hud
 import main
 import render
 import sandbox
+import solar
 import ui
 
 log = logging.getLogger(__name__)
@@ -471,6 +473,22 @@ class UITests(ProgramCase):
         explorer.on_button(glfw.MOUSE_BUTTON_LEFT, False, xy)
         self.frames(1, explorer=explorer)
 
+    def test_the_sunspot_line_shows_noaas_value_for_the_simulated_month(self):
+        start = datetime(2025, 1, 1)
+
+        def line(when):
+            return ui.sunspot_line(types.SimpleNamespace(time=types.SimpleNamespace(
+                start=start, t=(when - start).total_seconds())))
+
+        self.assertEqual(line(start), "  Jan 2025: sunspot no. 137.0 (NOAA, observed)")
+        self.assertEqual(line(datetime(2026, 12, 6)), "  Dec 2026: sunspot no. 80.9 (NOAA forecast)")
+        self.assertEqual(line(datetime(2033, 1, 15)), "  Jan 2033: sunspot no. 22.0 (repeats Aug 2021)")
+        for when in (datetime(2024, 8, 9), datetime(2031, 2, 1), datetime(2099, 9, 30)):
+            self.assertLessEqual(len(line(when)), facts.LINE_LIMIT + 2, line(when))
+        self.assertIn(f"from {ui.START_TEXT} (R)", ui.ACTIONS["restart"][2])
+        self.assertEqual(ui.START_TEXT, "1 Jan 2025")
+        self.assertIn(("R", "restart from 1 Jan 2025 (press twice within 3 s)"), main.ENGINE_HELP)
+
     def test_the_sun_panel_adds_nasa_facts_before_the_pulls(self):
         box = self.explorer.sandbox
         start = box.selected
@@ -481,7 +499,8 @@ class UITests(ProgramCase):
             self.assertEqual(lines[header], "the real Sun (NASA Sun Fact Sheet):")
             self.assertIn("  surface: 5,772 K (5,499 \u00b0C)", lines)
             self.assertIn("  sunspot cycle: 11.4 years", lines)
-            self.assertRegex(lines[header + len(facts.FACTS["Sun"]) + 1], r"^  now: sunspot number \d+ \(NOAA, observed\)$")
+            self.assertRegex(lines[header + len(facts.FACTS["Sun"]) + 1],
+                             r"^  [A-Z][a-z]{2} \d{4}: sunspot no\. \d+\.\d \((NOAA, observed|NOAA forecast)\)$")
             pulls = next(k for k, line in enumerate(lines) if line.startswith("gravity on"))
             self.assertLess(header, pulls)
             self.assertEqual(lines[header - 1], "")
@@ -894,6 +913,99 @@ class EventTests(ProgramCase):
             explorer.on_sandbox_event({"type": "renamed"})
         self.in_step(explorer)
 
+
+class SolarEventTests(ProgramCase):
+    def go_to(self, explorer, when):
+        explorer.sandbox.time.t = (when - explorer.sandbox.time.start).total_seconds()
+
+    def settled(self):
+        explorer = main.Explorer(self.ctx)
+        self.frames(24, dt=0.25, explorer=explorer)
+        return explorer
+
+    def test_event_messages_take_turns_of_2_s_and_only_the_newest_3_wait(self):
+        explorer = self.settled()
+        box = explorer.sandbox
+        try:
+            self.go_to(explorer, datetime(2026, 3, 1))
+            with self.assertLogs("main", level="DEBUG") as logs:
+                self.frames(1, explorer=explorer)
+            skipped = [line for line in logs.output if "not shown on screen at this speed" in line]
+            self.assertEqual(len(skipped), len(solar.FLARES) + len(solar.NOTES) - main.EVENT_QUEUE)
+            texts, times = [box.message], [explorer.clock]
+            while explorer.clock < times[0] + 3 * main.EVENT_MESSAGE_S + 1.0:
+                self.frames(1, dt=0.25, explorer=explorer)
+                if box.message != texts[-1]:
+                    texts.append(box.message)
+                    times.append(explorer.clock)
+            self.assertEqual(len(texts), 3)
+            self.assertTrue(texts[0].startswith("geomagnetic storm at Earth: Kp 8.67"), texts)
+            self.assertTrue(texts[1].startswith("X1.0 flare from region 14366, 01 Feb 2026"), texts)
+            self.assertTrue(texts[2].startswith("X2.8 flare from region 14366, 02 Feb 2026"), texts)
+            for a, b in zip(times, times[1:]):
+                self.assertGreaterEqual(b - a, main.EVENT_MESSAGE_S - 1e-9)
+                self.assertLess(b - a, main.EVENT_MESSAGE_S + 0.3)
+        finally:
+            explorer.sandbox.release()
+
+    def test_an_event_waits_until_a_key_message_has_been_read(self):
+        explorer = self.settled()
+        box = explorer.sandbox
+        try:
+            x51 = next(f for f in solar.FLARES if f.klass == "X5.1")
+            self.go_to(explorer, x51.peak - timedelta(minutes=1))
+            explorer.activity.previous = None
+            self.frames(1, explorer=explorer)
+            self.assertTrue(self.press(glfw.KEY_P, explorer=explorer))
+            said_at = box.clock
+            self.go_to(explorer, x51.peak + timedelta(minutes=1))
+            self.frames(1, explorer=explorer)
+            self.assertEqual(box.message, "orbit rings off")
+            while box.message == "orbit rings off" and box.clock < said_at + sandbox.MESSAGE_SECONDS + 1.0:
+                self.frames(1, dt=0.25, explorer=explorer)
+            self.assertTrue(box.message.startswith("X5.1 flare from region 14274"), box.message)
+            self.assertGreaterEqual(box.clock, said_at + sandbox.MESSAGE_SECONDS)
+        finally:
+            explorer.sandbox.release()
+
+    def test_restart_forgets_waiting_messages(self):
+        explorer = self.settled()
+        try:
+            self.go_to(explorer, datetime(2026, 3, 1))
+            self.frames(1, explorer=explorer)
+            self.assertEqual(len(explorer.events), main.EVENT_QUEUE - 1)
+            self.press(glfw.KEY_R, explorer=explorer)
+            self.assertTrue(self.press(glfw.KEY_R, explorer=explorer))
+            self.assertEqual(len(explorer.events), 0)
+            self.frames(12, dt=0.25, explorer=explorer)
+            self.assertTrue(explorer.sandbox.message.startswith("restarted from 1 Jan 2025"), explorer.sandbox.message)
+        finally:
+            explorer.sandbox.release()
+
+    def test_without_earth_the_cme_still_flies_out_past_1_au(self):
+        explorer = main.Explorer(self.ctx)
+        box = explorer.sandbox
+        try:
+            box.select(box.index_of["Earth"], "test")
+            explorer.sync_focus()
+            self.assertTrue(self.press(glfw.KEY_DELETE, explorer=explorer))
+            self.assertNotIn("Earth", box.names)
+            cme = solar.CMES[0]
+            self.go_to(explorer, cme.time21_5 - timedelta(hours=1))
+            self.frames(1, explorer=explorer)
+            radii = []
+            for hours in range(2, 80, 6):
+                self.go_to(explorer, cme.time21_5 + timedelta(hours=hours))
+                self.frames(1, explorer=explorer)
+                self.assertEqual(len(explorer.renderer.cmes), 1, hours)
+                radii.append(explorer.renderer.cmes[0][1])
+            self.assertTrue(all(b > a for a, b in zip(radii, radii[1:])), radii)
+            self.assertIsNone(explorer.activity.reach[cme.name])
+            self.go_to(explorer, cme.arrival)
+            self.frames(1, explorer=explorer)
+            self.assertAlmostEqual(explorer.renderer.cmes[0][1], solar.AU_KM, delta=50.0)
+        finally:
+            explorer.sandbox.release()
 
 if __name__ == "__main__":
     unittest.main()

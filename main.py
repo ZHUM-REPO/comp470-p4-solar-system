@@ -3,6 +3,7 @@ import logging
 import platform
 import sys
 import time
+from collections import deque
 from pathlib import Path
 
 import glfw
@@ -35,7 +36,9 @@ SLOW_FRAME_S = 0.25
 SLOW_FRAME_LOG_GAP_S = 5.0
 STATS_EVERY_S = 30.0
 GL_CHECK_EVERY = 600
-RESTART_CONFIRM_S = 3.0
+RESTART_CONFIRM_S = ui.RESTART_CONFIRM_S
+EVENT_MESSAGE_S = 2.0
+EVENT_QUEUE = 3
 ALWAYS_SHOWN = ("star", "planet", "asteroid")
 MAX_UI_SCALE = 3.0
 ENGINE_HELP = [
@@ -44,7 +47,7 @@ ENGINE_HELP = [
     ("Scroll", "zoom in / out (eased)"),
     ("Click the time bar", "slower, pause / play, faster, restart"),
     ("Click the body panel", "mass x10 / x0.1, delete"),
-    ("R", "restart from 1 Jan 2025 (press twice within 3 s)"),
+    ("R", f"restart from {ui.START_TEXT} (press twice within {RESTART_CONFIRM_S:g} s)"),
     ("G", "lighting: gamma-correct / naive"),
     ("L", "sunlight: inverse-square fall-off / flat"),
     ("O", "ring optical depth shown x1 / x100 / x10000"),
@@ -179,6 +182,9 @@ class Explorer:
         stars = self.scene.stars()
         self.sunspots = solar.Sunspots(stars[0].radius_eq if stars and stars[0].has_size else 695700.0)
         self.activity = solar.Activity()
+        self.events = deque()
+        self.event_until = 0.0
+        self.event_text = None
         self.orbits = orbits.OrbitRings()
         self.show_small = False
         self.camera = FocusCamera()
@@ -439,6 +445,7 @@ class Explorer:
         self.prepare_view(ui_scale)
         self.renderer.fx_time = self.clock
         self.update_sun()
+        self.show_event()
         self.renderer.draw(self.scene, self.camera, self.sandbox.time.t, (width, height))
         visible = self.renderer.visible
         self.sandbox.drawn = visible if len(visible) == len(self.sandbox.names) else None
@@ -463,7 +470,7 @@ class Explorer:
             return
         sun = stars[0]
         earth = self.scene.get("Earth")
-        toward = earth.world if earth is not None else sun.world + np.array([1.0, 0.0, 0.0])
+        toward = earth.world if earth is not None else None
         try:
             spots = self.sunspots.spots(when)
             flare, cmes, said = self.activity.step(when, self.clock, sun.world, toward, sun.axis(),
@@ -472,10 +479,25 @@ class Explorer:
             log.exception("solar activity failed at %s; the Sun is drawn plain from now on", when)
             self.renderer.star_fx = False
             return
-        for text in said:
-            self.sandbox.say(text)
+        self.queue_events(said)
         self.renderer.set_solar(spots, flare)
         self.renderer.cmes = cmes
+
+    def queue_events(self, said):
+        self.events.extend(said)
+        dropped = len(self.events) - EVENT_QUEUE
+        for _ in range(max(dropped, 0)):
+            log.debug("not shown on screen at this speed (it is in the log above): %s", self.events.popleft())
+
+    def show_event(self):
+        box = self.sandbox
+        if not self.events or self.clock < self.event_until:
+            return
+        if box.message and box.clock < box.message_until and box.message != self.event_text:
+            return
+        self.event_text = self.events.popleft()
+        self.event_until = self.clock + EVENT_MESSAGE_S
+        box.say(self.event_text)
 
     def check_gl(self):
         error = self.ctx.error

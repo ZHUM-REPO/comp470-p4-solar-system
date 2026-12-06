@@ -1,8 +1,10 @@
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 
 import glfw
 
+import bodies
 import facts
 import hud
 import sandbox
@@ -22,6 +24,8 @@ PANEL_MAX_FRACTION = 0.42
 PANEL_BUTTON_H = 28
 TOOLTIP_GAP = 6
 TOOLTIP_PAD = 4
+RESTART_CONFIRM_S = 3.0
+START_TEXT = f"{bodies.START_EPOCH.day} {bodies.START_EPOCH:%b %Y}"
 
 PANEL = (0.03, 0.04, 0.09, 0.82)
 BORDER = (0.32, 0.36, 0.50, 0.60)
@@ -41,7 +45,7 @@ ACTIONS = {
     "slower": (glfw.KEY_COMMA, 0, "Slower (, or -)"),
     "pause": (glfw.KEY_SPACE, 0, "Pause / play (Space)"),
     "faster": (glfw.KEY_PERIOD, 0, "Faster (. or +)"),
-    "restart": (glfw.KEY_R, 0, "Restart from 1 Jan 2025 (R): press or click twice within 3 s"),
+    "restart": (glfw.KEY_R, 0, f"Restart from {START_TEXT} (R): press or click twice within {RESTART_CONFIRM_S:g} s"),
     "mass_up": (glfw.KEY_M, 0, "Multiply the mass by 10 (M)"),
     "mass_down": (glfw.KEY_M, glfw.MOD_SHIFT, "Divide the mass by 10 (Shift+M)"),
     "delete": (glfw.KEY_DELETE, 0, "Delete this body (Delete or X)"),
@@ -74,12 +78,17 @@ def inside(rect, xy):
     return x0 <= xy[0] < x1 and y0 <= xy[1] < y1
 
 
-SOURCE_WORDS = {"observed": "NOAA, observed", "predicted": "NOAA forecast", "repeat": "cycle 25 repeated"}
+SOURCE_WORDS = {"observed": "NOAA, observed", "predicted": "NOAA forecast"}
 
 
 def sunspot_line(box):
     when = solar.when_from(box.time.start, box.time.t)
-    return f"  now: sunspot number {solar.sunspot_number(when):.0f} ({SOURCE_WORDS[solar.from_data(when)]})"
+    key, value, kind = solar.month_value(when)
+    if kind == "repeat":
+        source = f"repeats {datetime.strptime(key, '%Y-%m'):%b %Y}"
+    else:
+        source = SOURCE_WORDS[kind]
+    return f"  {when:%b %Y}: sunspot no. {value:.1f} ({source})"
 
 
 def panel_lines(box):
@@ -163,7 +172,7 @@ class ControlUI:
 
     def speed_slot(self, atlas):
         if self._speed_slot is None:
-            longest = max((f"−{label}/s (×−{rate:,.0f})" for rate, label in sandbox.SPEEDS), key=atlas.text_width)
+            longest = max((f"{label}/s (×{rate:,.0f})" for rate, label in sandbox.SPEEDS), key=atlas.text_width)
             self._speed_slot = atlas.text_width(longest)
         return self._speed_slot
 
@@ -183,7 +192,7 @@ class ControlUI:
         time = box.time
         date = time.date_text(seconds=True)
         speed = time.rate_text()
-        slot = self.speed_slot(atlas)
+        slot = max(self.speed_slot(atlas), atlas.text_width(speed))
         restart_w = atlas.text_width("Restart") + 2 * PAD
         buttons_w = 3 * BUTTON_W + 2 * GAP
 
@@ -303,7 +312,7 @@ class ControlUI:
             return
         text = ACTIONS[button.name][2]
         if button.name == "restart" and self.restart_armed:
-            text = "Click again to restart from 1 Jan 2025"
+            text = f"Click again to restart from {START_TEXT}"
         if not button.enabled and button.reason:
             text += f": {button.reason}"
         w = atlas.text_width(text) + 2 * PAD

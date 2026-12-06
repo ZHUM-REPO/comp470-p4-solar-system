@@ -128,6 +128,17 @@ def from_data(when):
     return "observed" if month_key(when) in OBSERVED_SSN else "predicted"
 
 
+def month_value(when):
+    stamp = seconds(when)
+    kind = from_data(when)
+    if kind == "repeat":
+        when = EPOCH + timedelta(seconds=stamp - math.ceil((stamp - TIMES[-1]) / CYCLE_S) * CYCLE_S)
+    key = min(max(month_key(when), KEYS[0]), KEYS[-1])
+    if kind != "repeat":
+        kind = "observed" if key in OBSERVED_SSN else "predicted"
+    return key, OBSERVED_SSN.get(key, PREDICTED_SSN.get(key)), kind
+
+
 def cycle_phase(when):
     return ((when - CYCLE_START).total_seconds() / CYCLE_S) % 1.0
 
@@ -265,6 +276,8 @@ NOTES = [
 FLASH_REAL_S = 2.5
 CME_FADE_AU = 1.6
 AU_KM = 149597870.7
+CME_START_KM = 21.5 * 695700.0
+NO_EARTH = np.array([1.0, 0.0, 0.0])
 
 
 def unit(v):
@@ -281,16 +294,33 @@ def heliographic(latitude, longitude, toward_earth, north):
     return unit(math.cos(lat) * math.cos(lon) * x + math.cos(lat) * math.sin(lon) * west + math.sin(lat) * north)
 
 
-def cme_radius(cme, seconds, earth_km):
-    start = 21.5 * 695700.0
-    if cme.arrival is None or not earth_km:
-        return start + cme.speed * seconds
+def even_slowing(cme, trip, distance):
+    slowing = max(2.0 * (CME_START_KM + cme.speed * trip - distance) / (trip * trip), 0.0)
+    return slowing if slowing * trip <= cme.speed else None
+
+
+def cme_target(cme, earth_km):
     trip = (cme.arrival - cme.time21_5).total_seconds()
-    slowing = max(2.0 * (start + cme.speed * trip - earth_km) / (trip * trip), 0.0)
+    if earth_km:
+        slowing = even_slowing(cme, trip, earth_km)
+        if slowing is not None:
+            return earth_km, slowing, "Earth"
+        why = "Earth is nearer than it could slow down for"
+    else:
+        why = "Earth is not in the scene"
+    slowing = even_slowing(cme, trip, AU_KM)
+    return AU_KM, 0.0 if slowing is None else slowing, f"1 au ({why})"
+
+
+def cme_radius(cme, seconds, earth_km):
+    if cme.arrival is None:
+        return CME_START_KM + cme.speed * seconds
+    trip = (cme.arrival - cme.time21_5).total_seconds()
+    slowing = cme_target(cme, earth_km)[1]
     if seconds <= trip:
-        return start + cme.speed * seconds - 0.5 * slowing * seconds * seconds
-    return start + cme.speed * trip - 0.5 * slowing * trip * trip + max(cme.speed - slowing * trip, 0.0) * (
-        seconds - trip)
+        return CME_START_KM + cme.speed * seconds - 0.5 * slowing * seconds * seconds
+    return (CME_START_KM + cme.speed * trip - 0.5 * slowing * trip * trip
+            + (cme.speed - slowing * trip) * (seconds - trip))
 
 
 def crossed(previous, now, when):
@@ -308,27 +338,44 @@ class Activity:
                  max(n.when for n in NOTES).date())
 
     def step(self, when, real_time, sun_world, earth_world, north, to_object):
-        said = []
+        if earth_world is None:
+            toward, earth_km = NO_EARTH, None
+        else:
+            toward = np.asarray(earth_world, dtype=float) - sun_world
+            earth_km = float(np.linalg.norm(toward))
+        events = []
         for flare in FLARES:
             if crossed(self.previous, when, flare.peak):
-                world = heliographic(flare.latitude, flare.longitude, earth_world - sun_world, north)
+                world = heliographic(flare.latitude, flare.longitude, toward, north)
                 self.flashes.append((flare, real_time, unit(to_object @ world)))
-                said.append(f"{flare.klass} flare from region {flare.region}, {flare.peak:%d %b %Y %H:%M} UTC "
-                            f"(NASA DONKI)")
+                events.append((flare.peak, f"{flare.klass} flare from region {flare.region}, "
+                                           f"{flare.peak:%d %b %Y %H:%M} UTC (NASA DONKI)"))
                 log.info("flare %s at %s UTC from region %s (%s)", flare.klass, flare.peak, flare.region, flare.source)
         for note in NOTES:
             if crossed(self.previous, when, note.when):
-                said.append(f"{note.text}, {note.when:%d %b %Y %H:%M} UTC")
+                events.append((note.when, f"{note.text}, {note.when:%d %b %Y %H:%M} UTC"))
                 log.info("space weather: %s at %s UTC (%s)", note.text, note.when, note.source)
         for cme in CMES:
             if cme.name not in self.directions and when >= cme.time21_5:
-                self.directions[cme.name] = heliographic(cme.latitude, cme.longitude, earth_world - sun_world, north)
-                self.reach[cme.name] = float(np.linalg.norm(earth_world - sun_world))
-                log.info("CME %s leaves the Sun at %.0f km/s and slows to reach Earth's %.4g km at %s (%s)", cme.name,
-                         cme.speed, self.reach[cme.name], cme.arrival, cme.source)
+                self.directions[cme.name] = heliographic(cme.latitude, cme.longitude, toward, north)
+                self.reach[cme.name] = earth_km
+                self.describe_cme(cme, earth_km)
         self.previous = when
         self.flashes = [item for item in self.flashes if real_time - item[1] < FLASH_REAL_S]
+        said = [text for _, text in sorted(events, key=lambda item: item[0])]
         return self.flare(when, real_time), self.cmes(when), said
+
+    @staticmethod
+    def describe_cme(cme, earth_km):
+        if cme.arrival is None:
+            log.info("CME %s leaves the Sun at %.0f km/s (%s)", cme.name, cme.speed, cme.source)
+            return
+        target, slowing, aim = cme_target(cme, earth_km)
+        trip = (cme.arrival - cme.time21_5).total_seconds()
+        log.log(logging.INFO if aim == "Earth" else logging.WARNING,
+                "CME %s leaves the Sun at %.0f km/s and slows evenly to reach %s, %.4g km out, at %s, arriving at "
+                "%.0f km/s (%s)", cme.name, cme.speed, aim, target, cme.arrival, cme.speed - slowing * trip,
+                cme.source)
 
     def flare(self, when, real_time):
         best = (0.0, 0.0, 0.0, 0.0)

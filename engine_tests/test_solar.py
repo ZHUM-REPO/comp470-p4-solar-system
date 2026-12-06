@@ -1,5 +1,6 @@
 import logging
 import math
+import re
 import unittest
 from datetime import datetime, timedelta
 
@@ -48,6 +49,15 @@ class SunspotNumberTests(unittest.TestCase):
         self.assertAlmostEqual(solar.sunspot_number(late), solar.sunspot_number(back), places=6)
         self.assertEqual(solar.sunspot_number(datetime(2042, 6, 1)), solar.OBSERVED_SSN["2019-11"])
 
+
+    def test_the_panel_gets_noaas_own_value_for_the_month(self):
+        self.assertEqual(solar.month_value(datetime(2025, 1, 1)), ("2025-01", 137.0, "observed"))
+        self.assertEqual(solar.month_value(datetime(2026, 12, 31, 23)), ("2026-12", 80.9, "predicted"))
+        late = datetime(2033, 1, 15)
+        key, value, kind = solar.month_value(late)
+        back = late - timedelta(days=solar.CYCLE_YEARS * solar.YEAR_DAYS)
+        self.assertEqual((key, value, kind), (solar.month_key(back), solar.OBSERVED_SSN[solar.month_key(back)], "repeat"))
+        self.assertEqual(solar.month_value(datetime(2031, 2, 1)), ("2019-11", 0.5, "repeat"))
 
 class SpotTests(unittest.TestCase):
     def test_the_band_starts_near_27_5_degrees_and_reaches_the_equator(self):
@@ -189,6 +199,44 @@ class EventTests(unittest.TestCase):
         _, _, said = activity.step(note.when + timedelta(minutes=2), 0.2, self.sun, self.earth, self.north, np.eye(3))
         self.assertEqual(said, [])
 
+
+    def test_a_cme_never_turns_back_when_earth_is_missing_or_too_near(self):
+        for cme in solar.CMES:
+            trip = (cme.arrival - cme.time21_5).total_seconds()
+            for earth_km in (None, 0.3 * solar.AU_KM, 0.66 * solar.AU_KM, 3.0 * solar.AU_KM):
+                target, slowing, aim = solar.cme_target(cme, earth_km)
+                self.assertTrue(0.0 <= slowing * trip < cme.speed, (cme.name, earth_km))
+                radii = [solar.cme_radius(cme, s, earth_km) for s in np.linspace(0.0, 3.0 * trip, 200)]
+                self.assertTrue(all(b > a for a, b in zip(radii, radii[1:])), (cme.name, earth_km))
+                if slowing > 0.0:
+                    self.assertAlmostEqual(solar.cme_radius(cme, trip, earth_km), target, delta=1.0)
+            self.assertEqual(solar.cme_target(cme, None)[::2], (solar.AU_KM, "1 au (Earth is not in the scene)"))
+            self.assertEqual(solar.cme_target(cme, 0.3 * solar.AU_KM)[::2],
+                             (solar.AU_KM, "1 au (Earth is nearer than it could slow down for)"))
+            self.assertEqual(solar.cme_target(cme, 1.48e8)[::2], (1.48e8, "Earth"))
+            self.assertEqual(solar.cme_target(cme, 3.0 * solar.AU_KM), (3.0 * solar.AU_KM, 0.0, "Earth"))
+
+    def test_without_earth_the_cme_aims_at_1_au_and_the_log_says_so(self):
+        activity = solar.Activity()
+        cme = solar.CMES[0]
+        activity.step(cme.time21_5 - timedelta(hours=1), 0.0, self.sun, None, self.north, np.eye(3))
+        with self.assertLogs("solar", level="WARNING") as logs:
+            _, cmes, _ = activity.step(cme.time21_5 + timedelta(hours=1), 1.0, self.sun, None, self.north, np.eye(3))
+        self.assertTrue(any("Earth is not in the scene" in line for line in logs.output))
+        self.assertIsNone(activity.reach[cme.name])
+        np.testing.assert_allclose(cmes[0][0], solar.heliographic(cme.latitude, cme.longitude, solar.NO_EARTH,
+                                                                  self.north))
+        _, cmes, _ = activity.step(cme.arrival, 2.0, self.sun, None, self.north, np.eye(3))
+        self.assertAlmostEqual(cmes[0][1], solar.AU_KM, delta=1.0)
+
+    def test_events_passed_in_one_step_are_said_in_time_order(self):
+        activity = solar.Activity()
+        activity.step(datetime(2025, 1, 1), 0.0, self.sun, self.earth, self.north, np.eye(3))
+        _, _, said = activity.step(datetime(2026, 3, 1), 0.1, self.sun, self.earth, self.north, np.eye(3))
+        self.assertEqual(len(said), len(solar.FLARES) + len(solar.NOTES))
+        times = [datetime.strptime(re.search(r"(\d{2} \w{3} \d{4} \d{2}:\d{2}) UTC", text).group(1), "%d %b %Y %H:%M")
+                 for text in said]
+        self.assertEqual(times, sorted(times))
 
 if __name__ == "__main__":
     unittest.main()
