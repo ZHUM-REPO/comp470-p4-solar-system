@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 import glfw
 
+import facts
 import hud
 import sandbox
 
@@ -72,6 +73,34 @@ def inside(rect, xy):
     return x0 <= xy[0] < x1 and y0 <= xy[1] < y1
 
 
+def panel_lines(box):
+    lines = box.info_lines()
+    extra = facts.panel_lines(box.names[box.selected])
+    if not extra:
+        return lines, None
+    k = lines.index("") if "" in lines else len(lines)
+    return lines[:k] + [""] + extra + lines[k:], k + 1
+
+
+def status_box(box, atlas, width, height):
+    lines = [line for line in box.status_lines() if line is not None]
+    if not lines:
+        return None
+    return hud.block_rect(atlas, lines, "bl", width, height)
+
+
+def fit_lines(atlas, lines, fits, limit):
+    if len(lines) <= fits:
+        return lines, 0
+    keep = max(fits - 1, 1)
+    hidden = len(lines) - keep
+    noun = "line" if hidden == 1 else "lines"
+    more = f"+ {hidden} more {noun} (make the window taller)"
+    if atlas.text_width(more) > limit:
+        more = f"+ {hidden} more {noun}"
+    return lines[:keep] + [more], hidden
+
+
 def clip_text(atlas, text, limit):
     if atlas.text_width(text) <= limit:
         return text
@@ -117,6 +146,7 @@ class ControlUI:
         self.hud = None
         self.failed = False
         self._speed_slot = None
+        self._panel_cut = None
 
     def speed_slot(self, atlas):
         if self._speed_slot is None:
@@ -183,7 +213,7 @@ class ControlUI:
                               active=time.direction < 0))
 
     def body_panel(self, out, box, atlas, width, height, buttons, panels):
-        lines = box.info_lines()
+        lines, header = panel_lines(box)
         labels = [label for _, label in PANEL_BUTTONS]
         button_widths = [atlas.text_width(label) + 2 * PAD for label in labels]
         buttons_w = sum(button_widths) + GAP * (len(button_widths) - 1)
@@ -192,18 +222,30 @@ class ControlUI:
         x1 = width - MARGIN
         x0 = x1 - w
         y0 = MARGIN + BAR_H + PANEL_TOP_GAP
-        room = height - y0 - MARGIN - 2 * PAD - GAP - PANEL_BUTTON_H
+        floor = height - MARGIN
+        status = status_box(box, atlas, width, height)
+        raised = status is not None and status[2] + GAP > x0
+        if raised:
+            floor = status[1] - GAP
+        room = floor - y0 - 2 * PAD - GAP - PANEL_BUTTON_H
         fits = max(int(room // atlas.line_height), 1)
-        if len(lines) > fits:
-            lines = lines[:max(fits - 1, 1)] + ["..."]
+        full = len(lines)
+        lines, hidden = fit_lines(atlas, lines, fits, w - 2 * PAD)
+        cut = (box.selected, hidden, raised, width, height)
+        if cut != self._panel_cut:
+            self._panel_cut = cut
+            if hidden:
+                log.debug("body panel for %s leaves out its last %d of %d lines in a %dx%d window%s",
+                          box.names[box.selected], hidden, full, width, height,
+                          ", kept above the status box" if raised else "")
         y1 = y0 + 2 * PAD + len(lines) * atlas.line_height + GAP + PANEL_BUTTON_H
         rect = (round(x0), y0, round(x1), round(y1))
         out.frame(rect, PANEL, BORDER)
         panels.append(rect)
         limit = w - 2 * PAD
         for k, line in enumerate(lines):
-            out.text(x0 + PAD, y0 + PAD + k * atlas.line_height, clip_text(atlas, line, limit),
-                     TITLE if k == 0 else TEXT)
+            colour = TITLE if k in (0, header) else TEXT_DIM if hidden and k == len(lines) - 1 else TEXT
+            out.text(x0 + PAD, y0 + PAD + k * atlas.line_height, clip_text(atlas, line, limit), colour)
         i = box.selected
         published = sandbox.number(box.records[i], "gm")
         has_mass = published is not None and published > 0.0

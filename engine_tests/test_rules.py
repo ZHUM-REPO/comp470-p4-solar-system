@@ -11,10 +11,10 @@ from engine_tests import support
 log = logging.getLogger(__name__)
 ROOT = support.ROOT
 ENGINE_FILES = ["main.py", "scene.py", "render.py", "shading.py", "assets.py", "sky.py", "ui.py", "orbits.py",
-                "derive_maps.py", "run_report.py"]
+                "facts.py", "derive_maps.py", "run_report.py"]
 LIBRARIES = {"glfw", "moderngl", "OpenGL", "numpy", "PIL"}
-PROJECT = {"assets", "bodies", "common", "derive_maps", "engine_tests", "hud", "kepler", "main", "orbits", "physics",
-           "render", "sandbox", "scene", "shading", "sky", "trails", "ui"}
+PROJECT = {"assets", "bodies", "common", "derive_maps", "engine_tests", "facts", "hud", "kepler", "main", "orbits",
+           "physics", "render", "sandbox", "scene", "shading", "sky", "trails", "ui"}
 COMMON_SHA256 = "667cbc68c1b666b0a843147f09d0dc4e4dd7cb894e1b6669e1321a9a37a1db02"
 LOG_CALLS = {"debug", "info", "warning", "error", "exception", "critical"}
 

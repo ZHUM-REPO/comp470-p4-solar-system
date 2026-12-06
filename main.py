@@ -14,6 +14,7 @@ from OpenGL import GL
 
 import assets
 import bodies
+import facts
 import orbits
 import sandbox
 import ui
@@ -146,6 +147,8 @@ class Explorer:
             log.warning("%d map or shape files are missing; those bodies are drawn plain", len(missing))
         for line in assets.describe():
             log.debug("asset: %s", line)
+        for line in facts.describe():
+            log.debug("fact: %s", line)
         records, states = bodies.load_bodies()
         log.info("loaded %d bodies for %s", len(records), bodies.START_DATE)
         self.physics = Physics(records, states)

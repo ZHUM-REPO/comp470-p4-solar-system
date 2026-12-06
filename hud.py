@@ -223,6 +223,20 @@ class QuadBuilder:
         return np.asarray(self.rows, dtype=np.float32)
 
 
+def block_rect(atlas, lines, anchor, width, height):
+    w, h = atlas.block_size(lines)
+    if anchor == "tl":
+        x0, y0 = MARGIN, MARGIN
+    elif anchor == "tr":
+        x0, y0 = width - MARGIN - w - 2 * PADDING, MARGIN
+    elif anchor == "bl":
+        x0, y0 = MARGIN, height - MARGIN - h - 2 * PADDING
+    else:
+        x0, y0 = (width - w) / 2 - PADDING, (height - h) / 2 - PADDING
+    x0, y0 = round(x0), round(y0)
+    return x0, y0, x0 + w + 2 * PADDING, y0 + h + 2 * PADDING
+
+
 def layout(atlas, blocks, labels, width, height):
     builder = QuadBuilder(atlas)
     for label in labels:
@@ -236,18 +250,8 @@ def layout(atlas, blocks, labels, width, height):
         lines = [line for line in block["lines"] if line is not None]
         if not lines:
             continue
-        w, h = atlas.block_size(lines)
-        anchor = block.get("anchor", "tl")
-        if anchor == "tl":
-            x0, y0 = MARGIN, MARGIN
-        elif anchor == "tr":
-            x0, y0 = width - MARGIN - w - 2 * PADDING, MARGIN
-        elif anchor == "bl":
-            x0, y0 = MARGIN, height - MARGIN - h - 2 * PADDING
-        else:
-            x0, y0 = (width - w) / 2 - PADDING, (height - h) / 2 - PADDING
-        x0, y0 = round(x0), round(y0)
-        builder.rect(x0, y0, x0 + w + 2 * PADDING, y0 + h + 2 * PADDING, block.get("background", (0.02, 0.03, 0.08, 0.72)))
+        x0, y0, x1, y1 = block_rect(atlas, lines, block.get("anchor", "tl"), width, height)
+        builder.rect(x0, y0, x1, y1, block.get("background", (0.02, 0.03, 0.08, 0.72)))
         colours = block.get("colours") or {}
         base = block.get("colour", (0.92, 0.94, 1.0, 1.0))
         for k, line in enumerate(lines):

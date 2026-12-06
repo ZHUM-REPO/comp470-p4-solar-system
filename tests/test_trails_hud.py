@@ -146,6 +146,17 @@ class AtlasTests(unittest.TestCase):
         opaque = hud.layout(atlas, [], [(10.0, 10.0, "x", (1.0, 1.0, 1.0))], 800, 600)
         np.testing.assert_allclose(opaque[6:, 7], 1.0)
 
+    def test_block_rect_is_the_box_layout_draws(self):
+        atlas = hud.GlyphAtlas(15)
+        lines = ["on rails: 0 of 475 bodies", "trails: selected system"]
+        for anchor in ("tl", "tr", "bl", "center"):
+            data = hud.layout(atlas, [{"lines": lines, "anchor": anchor}], [], 1100, 750)
+            x0, y0, x1, y1 = hud.block_rect(atlas, lines, anchor, 1100, 750)
+            box = data[:6, :2]
+            self.assertEqual((float(box[:, 0].min()), float(box[:, 1].min())), (x0, y0))
+            self.assertEqual((float(box[:, 0].max()), float(box[:, 1].max())), (x1, y1))
+        self.assertEqual(hud.block_rect(atlas, lines, "bl", 1100, 750)[3], 750 - hud.MARGIN)
+
     def test_offscreen_labels_are_dropped(self):
         atlas = hud.GlyphAtlas(15)
         self.assertEqual(len(hud.layout(atlas, [], [(-1000.0, 10.0, "x", (1, 1, 1))], 800, 600)), 0)

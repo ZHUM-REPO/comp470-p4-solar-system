@@ -7,8 +7,10 @@ import numpy as np
 
 from engine_tests import support
 
+import hud
 import main
 import sandbox
+import ui
 
 log = logging.getLogger(__name__)
 WIDTH, HEIGHT = support.SIZE
@@ -464,6 +466,69 @@ class UITests(ProgramCase):
         explorer.on_button(glfw.MOUSE_BUTTON_LEFT, True, xy)
         explorer.on_button(glfw.MOUSE_BUTTON_LEFT, False, xy)
         self.frames(1, explorer=explorer)
+
+    def test_the_sun_panel_adds_nasa_facts_before_the_pulls(self):
+        box = self.explorer.sandbox
+        start = box.selected
+        try:
+            box.select(box.index_of["Sun"], "test")
+            self.explorer.sync_focus()
+            lines, header = ui.panel_lines(box)
+            self.assertEqual(lines[header], "the real Sun (NASA Sun Fact Sheet):")
+            self.assertIn("  surface: 5,772 K (5,499 \u00b0C)", lines)
+            self.assertIn("  sunspot cycle: 11.4 years", lines)
+            pulls = next(k for k, line in enumerate(lines) if line.startswith("gravity on"))
+            self.assertLess(header, pulls)
+            self.assertEqual(lines[header - 1], "")
+            self.assertEqual(lines[:header - 1], box.info_lines()[:header - 1])
+            before = self.frames(1)
+            panel = self.explorer.ui.panels[-1]
+            self.assertGreater(panel[3], 0.75 * HEIGHT)
+            self.assertGreater(int((before[panel[1]:panel[3], panel[0]:panel[2]].min(axis=-1) > 180).sum()), 400)
+            box.select(box.index_of["Earth"], "test")
+            self.explorer.sync_focus()
+            lines, header = ui.panel_lines(box)
+            self.assertIsNone(header)
+            self.assertEqual(lines, box.info_lines())
+        finally:
+            box.select(start, "test")
+            self.explorer.sync_focus()
+
+    def test_a_tall_panel_stops_above_the_status_box_it_would_cover(self):
+        box = self.explorer.sandbox
+        start = box.selected
+        atlas = hud.GlyphAtlas(hud.FONT_PX)
+        raised = []
+        try:
+            box.select(box.index_of["Sun"], "test")
+            for width, height in ((640, 480), (1100, 750), (1600, 900)):
+                controls = ui.ControlUI()
+                controls.build(box, atlas, width, height)
+                panel = controls.panels[-1]
+                status = ui.status_box(box, atlas, width, height)
+                below = [button.rect[3] for button in controls.buttons if button.name in ("mass_up", "delete")]
+                self.assertLessEqual(max(below), panel[3])
+                if status[2] + ui.GAP > panel[0]:
+                    raised.append((width, height))
+                    self.assertLessEqual(panel[3], status[1] - ui.GAP)
+                else:
+                    self.assertGreater(panel[3], status[1])
+            self.assertIn((640, 480), raised)
+            self.assertNotIn((1600, 900), raised)
+            lines, _ = ui.panel_lines(box)
+            with self.assertLogs("ui", level="DEBUG") as logs:
+                ui.ControlUI().build(box, atlas, 1100, 750)
+            self.assertTrue(any("body panel for Sun leaves out its last" in line and "1100x750" in line
+                                and "kept above the status box" in line for line in logs.output))
+            kept, hidden = ui.fit_lines(atlas, lines, 20, 400.0)
+            self.assertEqual((len(kept), hidden), (20, len(lines) - 19))
+            self.assertEqual(kept[:19], lines[:19])
+            self.assertEqual(kept[-1], f"+ {hidden} more lines (make the window taller)")
+            self.assertEqual(ui.fit_lines(atlas, lines, 20, 150.0)[0][-1], f"+ {hidden} more lines")
+            self.assertEqual(ui.fit_lines(atlas, lines, len(lines), 400.0), (lines, 0))
+        finally:
+            box.select(start, "test")
+            self.explorer.sync_focus()
 
     def test_time_bar_buttons_change_speed_pause_and_direction(self):
         time = self.explorer.sandbox.time
