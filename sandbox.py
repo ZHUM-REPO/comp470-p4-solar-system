@@ -92,7 +92,7 @@ KEYS = {
 }
 
 HELP = [
-    ("Left click", "select the nearest body (dot) on screen"),
+    ("Left click", "select the nearest body (icon or sphere) on screen"),
     ("Tab / Shift+Tab", "select next / previous body"),
     ("Backspace", "select the parent of the selected body"),
     ("Home", "select the Sun"),

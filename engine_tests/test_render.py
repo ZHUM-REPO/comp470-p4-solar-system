@@ -550,6 +550,17 @@ class OrbitTests(unittest.TestCase):
         normal = np.cross(r, v)
         self.assertLess(np.abs(points[0] @ normal).max() / (np.linalg.norm(normal) * distance.max()), 1e-12)
 
+    def test_samples_crowd_near_the_body_so_close_views_stay_smooth(self):
+        steps = orbits.anomaly_steps(2.0 * np.pi, orbits.SAMPLES)
+        self.assertTrue(np.all(np.diff(steps) > 0.0))
+        self.assertEqual((steps[0], steps[-1]), (0.0, 2.0 * np.pi))
+        self.assertAlmostEqual(steps[1], orbits.NEAR_MIN_RAD)
+        self.assertAlmostEqual(2.0 * np.pi - steps[-2], orbits.NEAR_MIN_RAD)
+        gaps = np.diff(steps)
+        self.assertLessEqual(gaps.max(), 2.0 * np.pi / orbits.SAMPLES * (1.0 + 1e-9))
+        near = steps[1:orbits.NEAR_STEPS]
+        self.assertTrue(np.all(np.diff(near) / near[:-1] < 0.5))
+
     def test_circular_orbit_draws_a_circle(self):
         r = np.array([0.0, 0.0, 7.0e5])
         v = np.array([math.sqrt(self.MU / 7.0e5), 0.0, 0.0])
@@ -562,8 +573,8 @@ class OrbitTests(unittest.TestCase):
         points, fraction = orbits.escape_path(r, v, self.MU, 100)
         np.testing.assert_allclose(points[0], r, rtol=1e-9, atol=1e-3)
         distance = np.linalg.norm(points, axis=1)
-        self.assertTrue(np.all(np.diff(distance) > 0.0))
-        self.assertLessEqual(distance[-1], orbits.ESCAPE_REACH * 1.5e8 * (1.0 + 1e-9))
+        self.assertTrue(np.all(np.diff(distance) >= -1e-9 * distance[1:]))
+        self.assertAlmostEqual(distance[-1] / (orbits.ESCAPE_REACH * 1.5e8), 1.0, places=6)
         self.assertGreater((points[1] - points[0]) @ v, 0.0)
         self.assertIsNone(orbits.escape_path(r, np.array([0.0, 0.0, -10.0]), self.MU))
 
@@ -579,14 +590,16 @@ class OrbitTests(unittest.TestCase):
         kinds = ["star", "planet", "asteroid", "moon"]
         verts, cols = rings.geometry([True, True, True, True], parent, local, velocity, gm, world, colours, kinds,
                                      [False, False, False, True], 1, ["Sun", "Earth", "Rock", "Speck"])
-        self.assertEqual(len(verts), 2 * (orbits.SAMPLES + orbits.SMALL_SAMPLES))
-        earth = verts[:2 * orbits.SAMPLES]
+        big = len(orbits.anomaly_steps(2.0 * np.pi, orbits.SAMPLES)) - 1
+        small = len(orbits.anomaly_steps(2.0 * np.pi, orbits.SMALL_SAMPLES)) - 1
+        self.assertEqual(len(verts), 2 * (big + small))
+        earth = verts[:2 * big]
         np.testing.assert_allclose(earth[0], world[1], rtol=1e-12, atol=1e-3)
         centre = 0.5 * (earth.max(axis=0) + earth.min(axis=0))
         self.assertLess(np.linalg.norm(centre - world[0]), 0.05 * 1.496e8)
         self.assertAlmostEqual(cols[0, 3], orbits.SELECTED_ALPHA, places=6)
-        self.assertAlmostEqual(cols[2 * orbits.SAMPLES - 1, 3], orbits.SELECTED_ALPHA * (1.0 - orbits.FADE), places=6)
-        self.assertAlmostEqual(cols[2 * orbits.SAMPLES, 3], orbits.SMALL_MOON_ALPHA, places=6)
+        self.assertAlmostEqual(cols[2 * big - 1, 3], orbits.SELECTED_ALPHA * (1.0 - orbits.FADE), places=6)
+        self.assertAlmostEqual(cols[2 * big, 3], orbits.SMALL_MOON_ALPHA, places=6)
         np.testing.assert_allclose(cols[0, :3], 0.7 * np.array(colours[1]) + 0.3, atol=1e-6)
         self.assertEqual(rings.summary, (3, 2, 0, 1))
 

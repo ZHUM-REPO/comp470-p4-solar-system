@@ -7,6 +7,8 @@ log = logging.getLogger(__name__)
 
 SAMPLES = 256
 SMALL_SAMPLES = 96
+NEAR_STEPS = 40
+NEAR_MIN_RAD = 1e-8
 ESCAPE_REACH = 6.0
 ESCAPE_MARGIN_RAD = 1e-3
 CIRCULAR_E = 1e-9
@@ -15,6 +17,12 @@ WHITE_MIX = 0.3
 ALPHA = {"planet": 0.55, "asteroid": 0.4, "moon": 0.4, "star": 0.4}
 SMALL_MOON_ALPHA = 0.18
 SELECTED_ALPHA = 0.95
+
+
+def anomaly_steps(span, samples):
+    reach = min(2.0 * span / samples, 0.5 * span)
+    near = np.geomspace(NEAR_MIN_RAD, reach, NEAR_STEPS)
+    return np.unique(np.concatenate([np.linspace(0.0, span, samples + 1), near, span - near]))
 
 
 def bound_rings(r, v, mu, samples=SAMPLES):
@@ -37,7 +45,7 @@ def bound_rings(r, v, mu, samples=SAMPLES):
     cos_e0 = (1.0 - rn / a) / safe_e
     sin_e0 = rv / (safe_e * np.sqrt(mu * a))
     e0 = np.where(round_, 0.0, np.arctan2(sin_e0, cos_e0))
-    steps = np.linspace(0.0, 2.0 * np.pi, samples + 1)
+    steps = anomaly_steps(2.0 * np.pi, samples)
     anomaly = e0[:, None] + steps[None, :]
     x = a[:, None] * (np.cos(anomaly) - e[:, None])
     y = (a * np.sqrt(np.maximum(1.0 - e * e, 0.0)))[:, None] * np.sin(anomaly)
@@ -68,10 +76,11 @@ def escape_path(r, v, mu, samples=SAMPLES, reach=ESCAPE_REACH):
     nu_end = min(limit, nu_far)
     if nu_end <= nu0:
         return None
-    nu = np.linspace(nu0, nu_end, samples + 1)
+    steps = anomaly_steps(nu_end - nu0, samples)
+    nu = nu0 + steps
     radius = semi_latus / (1.0 + e * np.cos(nu))
     points = radius[:, None] * (np.cos(nu)[:, None] * p_hat + np.sin(nu)[:, None] * q_hat)
-    return points, np.linspace(0.0, 1.0, samples + 1)
+    return points, steps / steps[-1]
 
 
 def segments(points, fraction, colour, alpha):
