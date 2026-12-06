@@ -104,5 +104,80 @@ class SpotTests(unittest.TestCase):
         self.assertEqual(solar.when_from(start, 86400.0), start + timedelta(days=1))
 
 
+class EventTests(unittest.TestCase):
+    def setUp(self):
+        self.north = np.array([0.0, 1.0, 0.0])
+        self.sun = np.zeros(3)
+        self.earth = np.array([1.5e8, 0.0, 0.0])
+
+    def test_heliographic_directions_follow_earth_and_the_suns_north(self):
+        toward = self.earth - self.sun
+        np.testing.assert_allclose(solar.heliographic(0.0, 0.0, toward, self.north), [1.0, 0.0, 0.0], atol=1e-12)
+        np.testing.assert_allclose(solar.heliographic(90.0, 0.0, toward, self.north), self.north, atol=1e-12)
+        west = solar.heliographic(0.0, 90.0, toward, self.north)
+        np.testing.assert_allclose(west, np.cross(self.north, [1.0, 0.0, 0.0]), atol=1e-12)
+        east = solar.heliographic(0.0, -90.0, toward, self.north)
+        np.testing.assert_allclose(east, -west, atol=1e-12)
+
+    def test_every_event_has_a_nasa_or_noaa_source_and_a_date_in_the_simulation(self):
+        start, now = datetime(2025, 1, 1), datetime(2026, 12, 6)
+        for flare in solar.FLARES:
+            self.assertTrue(start < flare.peak < now, flare)
+            self.assertTrue(flare.source.startswith("https://kauai.ccmc.gsfc.nasa.gov/DONKI/"), flare)
+            self.assertRegex(flare.klass, r"^X\d\.\d$")
+        for cme in solar.CMES:
+            self.assertTrue(start < cme.time21_5 < now, cme)
+            self.assertGreater(cme.speed, 1000.0)
+            self.assertIn("ccmc.gsfc.nasa.gov", cme.source)
+        for note in solar.NOTES:
+            self.assertTrue(note.source.startswith(("https://www.spaceweather.gov/", "https://kauai.ccmc.gsfc.nasa.gov/",
+                                                    "https://webtools.ccmc.gsfc.nasa.gov/")), note)
+        self.assertEqual(len(solar.describe()), len(solar.SOURCES) + 1 + len(solar.FLARES) + len(solar.CMES)
+                         + len(solar.NOTES) + 1)
+
+    def test_a_flare_flashes_where_it_was_seen_and_fades_in_real_time(self):
+        activity = solar.Activity()
+        x51 = next(f for f in solar.FLARES if f.klass == "X5.1")
+        before, after = x51.peak - timedelta(minutes=2), x51.peak + timedelta(minutes=2)
+        flare, cmes, said = activity.step(before, 10.0, self.sun, self.earth, self.north, np.eye(3))
+        self.assertEqual(flare[3], 0.0)
+        self.assertEqual(said, [])
+        flare, cmes, said = activity.step(after, 10.1, self.sun, self.earth, self.north, np.eye(3))
+        self.assertEqual(said, ["X5.1 flare from region 14274, 11 Nov 2025 10:04 UTC (NASA DONKI)"])
+        np.testing.assert_allclose(flare[:3], solar.heliographic(27.0, 27.0, self.earth, self.north), atol=1e-12)
+        self.assertGreater(flare[3], 0.0)
+        flare, _, _ = activity.step(after, 10.3, self.sun, self.earth, self.north, np.eye(3))
+        self.assertGreater(flare[3], 0.8)
+        flare, _, said = activity.step(after, 10.1 + solar.FLASH_REAL_S, self.sun, self.earth, self.north, np.eye(3))
+        self.assertEqual(flare[3], 0.0)
+        self.assertEqual(said, [])
+
+    def test_the_cme_travels_at_its_speed_and_fades_past_earth(self):
+        activity = solar.Activity()
+        cme = solar.CMES[0]
+        activity.step(cme.time21_5 - timedelta(hours=1), 0.0, self.sun, self.earth, self.north, np.eye(3))
+        _, cmes, _ = activity.step(cme.time21_5 + timedelta(hours=10), 1.0, self.sun, self.earth, self.north,
+                                   np.eye(3))
+        self.assertEqual(len(cmes), 1)
+        direction, radius, half_angle, fade = cmes[0]
+        self.assertAlmostEqual(radius, 21.5 * 695700.0 + cme.speed * 36000.0, places=3)
+        self.assertAlmostEqual(half_angle, math.radians(cme.half_angle))
+        np.testing.assert_allclose(direction, solar.heliographic(cme.latitude, cme.longitude, self.earth, self.north))
+        self.assertTrue(0.0 < fade < 1.0)
+        late = cme.time21_5 + timedelta(seconds=solar.CME_FADE_AU * solar.AU_KM / cme.speed + 3600.0)
+        _, cmes, _ = activity.step(late, 2.0, self.sun, self.earth, self.north, np.eye(3))
+        self.assertEqual([c for c in cmes if abs(c[1] - radius) < 1.0], [])
+
+    def test_storm_notes_appear_when_their_time_is_passed(self):
+        activity = solar.Activity()
+        note = solar.NOTES[-1]
+        activity.step(note.when - timedelta(minutes=1), 0.0, self.sun, self.earth, self.north, np.eye(3))
+        _, _, said = activity.step(note.when + timedelta(minutes=1), 0.1, self.sun, self.earth, self.north, np.eye(3))
+        self.assertIn("geomagnetic storm at Earth: Kp 8.67, G4 (NOAA Kp via NASA DONKI), 20 Jan 2026 00:00 UTC", said)
+        activity.reset()
+        _, _, said = activity.step(note.when + timedelta(minutes=2), 0.2, self.sun, self.earth, self.north, np.eye(3))
+        self.assertEqual(said, [])
+
+
 if __name__ == "__main__":
     unittest.main()

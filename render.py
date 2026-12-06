@@ -7,7 +7,8 @@ import numpy as np
 import assets
 from assets import EARTH_CORE_RADIUS_KM, SHELL_BODY, shadow_bands, shape_path, texture_path
 from common import Orbit, perspective, scale, setu, translate
-from shading import MAX_SPOTS, Textured, load_glb, load_image, load_stl, mean_reflectance, ring_mesh, textured_sphere
+from shading import (MAX_SPOTS, Textured, cap_mesh, load_glb, load_image, load_stl, mean_reflectance, ring_mesh,
+                     textured_sphere)
 from sky import Sky
 from trails import LineRenderer
 
@@ -46,6 +47,8 @@ GLOW_STRENGTH = 1.0
 GLOW_FLICKER = ((0.04, 1.3, 0.0), (0.03, 2.9, 1.1), (0.02, 5.3, 2.3))
 GLOW_FLARE_BOOST = 0.8
 NO_SPOTS = np.zeros((MAX_SPOTS, 4))
+CME_COLOR = (0.62, 0.78, 1.0)
+CME_LAYERS = ((1.0, 1.0, 0.5), (0.985, 0.7, 0.4), (0.97, 0.4, 0.35))
 SIZED_VIEW_RADII = 4.0
 UNSIZED_VIEW_FRACTION = 0.02
 UNSIZED_VIEW_MIN_KM = 1000.0
@@ -117,6 +120,23 @@ void main() {
     f_col = vec4(u_color * glow, 1.0);
 }
 """
+
+
+def up_to(direction):
+    d = np.asarray(direction, dtype=float)
+    d = d / np.linalg.norm(d)
+    up = np.array([0.0, 1.0, 0.0])
+    axis = np.cross(up, d)
+    s, c = float(np.linalg.norm(axis)), float(up @ d)
+    turn = np.eye(4)
+    if s < 1e-12:
+        if c < 0.0:
+            turn[1, 1] = turn[2, 2] = -1.0
+        return turn
+    k = axis / s
+    K = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
+    turn[:3, :3] = np.eye(3) + s * K + (1.0 - c) * (K @ K)
+    return turn
 
 
 def depth_step(distance, near, bits=DEPTH_BITS):
@@ -241,6 +261,9 @@ class Renderer:
         self.spots = NO_SPOTS
         self.spot_count = 0
         self.flare = (0.0, 0.0, 0.0, 0.0)
+        self.cmes = []
+        self.caps = {}
+        self.cmes_drawn = 0
         self.focus_distance = 1.0
         self.near = 1.0
         self.far = FAR_KM
@@ -358,6 +381,7 @@ class Renderer:
         self.draw_glow(scene, origin, eye, view, size, px_per_radian)
         self.draw_spheres(scene, camera, spheres, view, t)
         self.draw_orbit_lines(origin, eye, view)
+        self.draw_cmes(scene, origin, view)
         self.draw_icons([bodies[i] for i in icons], rel[icons], distance[icons], view, aspect, camera.body)
         self.ctx.disable(moderngl.CULL_FACE | moderngl.BLEND | moderngl.PROGRAM_POINT_SIZE)
         self.spheres_drawn, self.icons_drawn = len(spheres), len(icons)
@@ -619,6 +643,40 @@ class Renderer:
         except Exception:
             self.extras_failed.add("glow")
             log.exception("the glow around %s failed to draw; it is off from now on", star.name)
+
+    def cap_for(self, half_angle):
+        key = round(float(half_angle), 3)
+        if key not in self.caps:
+            self.caps[key] = self.textured.mesh(cap_mesh(key))
+        return self.caps[key]
+
+    def draw_cmes(self, scene, origin, view):
+        self.cmes_drawn = 0
+        stars = scene.stars()
+        if not self.cmes or not stars or not self.star_fx or "cmes" in self.extras_failed:
+            return
+        centre = stars[0].world - origin
+        try:
+            self.ctx.enable(moderngl.DEPTH_TEST | moderngl.BLEND)
+            self.ctx.disable(moderngl.CULL_FACE)
+            self.ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE
+            self.ctx.fbo.depth_mask = False
+            self.textured.set(view=view, proj=self.proj, gamma=int(self.gamma), star_fx=0, ring_count=0,
+                              shadow_sphere=0, two_sided=1, edge_fade=0.7)
+            for direction, radius, half_angle, fade in self.cmes:
+                turn = up_to(direction)
+                for grow, width, alpha in CME_LAYERS:
+                    model = translate(centre) @ turn @ scale(radius * grow)
+                    self.draw_mesh(self.cap_for(half_angle * width), model, use_tex=0, color=CME_COLOR, unlit=1,
+                                   emit=1.0, gain=1.0, alpha=float(alpha * fade))
+                self.cmes_drawn += 1
+        except Exception:
+            self.extras_failed.add("cmes")
+            log.exception("drawing the CMEs failed; they are off from now on")
+        finally:
+            self.ctx.fbo.depth_mask = True
+            self.ctx.disable(moderngl.BLEND | moderngl.DEPTH_TEST)
+            self.textured.set(two_sided=0, alpha=1.0, edge_fade=0.0)
 
     def draw_orbit_lines(self, origin, eye, view):
         self.lines_drawn = 0

@@ -178,6 +178,7 @@ class Explorer:
         self.physics, self.sandbox, self.scene = world
         stars = self.scene.stars()
         self.sunspots = solar.Sunspots(stars[0].radius_eq if stars and stars[0].has_size else 695700.0)
+        self.activity = solar.Activity()
         self.orbits = orbits.OrbitRings()
         self.show_small = False
         self.camera = FocusCamera()
@@ -453,17 +454,28 @@ class Explorer:
         return True
 
     def update_sun(self):
-        if not self.renderer.star_fx:
-            self.renderer.set_solar([], (0.0, 0.0, 0.0, 0.0))
-            return
         when = solar.when_from(self.sandbox.time.start, self.sandbox.time.t)
+        stars = self.scene.stars()
+        if not self.renderer.star_fx or not stars:
+            self.renderer.set_solar([], (0.0, 0.0, 0.0, 0.0))
+            self.renderer.cmes = []
+            self.activity.previous = when
+            return
+        sun = stars[0]
+        earth = self.scene.get("Earth")
+        toward = earth.world if earth is not None else sun.world + np.array([1.0, 0.0, 0.0])
         try:
             spots = self.sunspots.spots(when)
+            flare, cmes, said = self.activity.step(when, self.clock, sun.world, toward, sun.axis(),
+                                                   sun.orientation(self.sandbox.time.t)[:3, :3].T)
         except Exception:
-            log.exception("sunspots failed at %s; the Sun is drawn without them from now on", when)
+            log.exception("solar activity failed at %s; the Sun is drawn plain from now on", when)
             self.renderer.star_fx = False
             return
-        self.renderer.set_solar(spots, (0.0, 0.0, 0.0, 0.0))
+        for text in said:
+            self.sandbox.say(text)
+        self.renderer.set_solar(spots, flare)
+        self.renderer.cmes = cmes
 
     def check_gl(self):
         error = self.ctx.error

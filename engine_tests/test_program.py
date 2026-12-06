@@ -693,6 +693,28 @@ class SunSurfaceTests(ProgramCase):
             box.select(start, "test")
             explorer.sync_focus()
 
+    def test_a_cme_is_drawn_as_a_glowing_cap_around_the_sun(self):
+        explorer = self.explorer
+        box = explorer.sandbox
+        start = box.selected
+        try:
+            box.select(box.index_of["Sun"], "test")
+            explorer.sync_focus()
+            explorer.camera.look_from(3.0e8, yaw=0.3, pitch=1.2)
+            explorer.camera.update(1.0)
+            plain = self.frames(1, dt=0.0).astype(float)
+            real = explorer.activity.cmes
+            explorer.activity.cmes = lambda when: [(np.array([1.0, 0.0, 0.0]), 1.0e8, 0.8, 1.0)]
+            try:
+                cloud = self.frames(1, dt=0.0).astype(float)
+            finally:
+                explorer.activity.cmes = real
+            self.assertEqual(explorer.renderer.cmes_drawn, 1)
+            self.assertGreater(float((cloud - plain).clip(min=0.0).sum()), 50000.0)
+        finally:
+            box.select(start, "test")
+            explorer.sync_focus()
+
     def test_the_glow_flickers_a_little_and_flares_brighten_it(self):
         renderer = self.explorer.renderer
         gains = []

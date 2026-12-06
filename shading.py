@@ -35,7 +35,7 @@ FRAGMENT_SHADER = """
 #version 330
 in vec3 v_pos; in vec3 v_nrm; in vec2 v_uv; in vec3 v_obj;
 uniform int star_fx; uniform float fx_time;
-uniform int spot_count; uniform vec4 spots[MAX_SPOTS]; uniform vec4 flare;
+uniform int spot_count; uniform vec4 spots[MAX_SPOTS]; uniform vec4 flare; uniform float edge_fade;
 uniform sampler2D tex; uniform int use_tex; uniform vec3 color;
 uniform int gamma; uniform int unlit; uniform int two_sided; uniform float emit; uniform float alpha; uniform float gain;
 uniform vec3 light_pos; uniform float exposure; uniform int falloff; uniform float night;
@@ -130,7 +130,9 @@ void main(){
     }
     c = clamp(c, 0.0, 1.0);
     if (gamma == 1) c = pow(c, vec3(1.0 / 2.2));
-    frag = vec4(c, texel.a * alpha);
+    float a = texel.a * alpha;
+    if (edge_fade > 0.0) a *= 1.0 - smoothstep(1.0 - edge_fade, 1.0, v_uv.y);
+    frag = vec4(c, a);
 }""".replace("MAX_SPOTS", str(MAX_SPOTS))
 
 
@@ -144,6 +146,19 @@ def textured_sphere(nlat=64, nlon=128):
     a = (i * (nlon + 1) + j).ravel()
     b = a + nlon + 1
     triangles = np.concatenate([np.stack([a, a + 1, b], 1), np.stack([a + 1, b + 1, b], 1)])
+    return positions, positions.copy(), uv, triangles
+
+
+def cap_mesh(half_angle, rings=24, segments=72):
+    polar = np.linspace(0.0, half_angle, rings + 1)
+    turn = np.linspace(0.0, 2.0 * np.pi, segments + 1)
+    p, a = np.meshgrid(polar, turn, indexing="ij")
+    positions = np.stack([np.sin(p) * np.cos(a), np.cos(p), np.sin(p) * np.sin(a)], -1).reshape(-1, 3)
+    uv = np.stack([a / (2.0 * np.pi), p / max(half_angle, 1e-9)], -1).reshape(-1, 2)
+    i, j = np.meshgrid(np.arange(rings), np.arange(segments), indexing="ij")
+    first = (i * (segments + 1) + j).ravel()
+    below = first + segments + 1
+    triangles = np.concatenate([np.stack([first, first + 1, below], 1), np.stack([first + 1, below + 1, below], 1)])
     return positions, positions.copy(), uv, triangles
 
 
@@ -354,7 +369,8 @@ class Textured:
         self.prog = ctx.program(vertex_shader=VERTEX_SHADER, fragment_shader=FRAGMENT_SHADER)
         setu(self.prog, tex=0, use_tex=0, color=(0.8, 0.8, 0.8), gamma=1, unlit=0, two_sided=0, emit=1.0,
              alpha=1.0, gain=1.0, exposure=1.0, falloff=1, night=0.0, ring_count=0, shadow_sphere=0, light_pos=(0.0, 0.0, 0.0))
-        setu(self.prog, star_fx=0, fx_time=0.0, spot_count=0, spots=np.zeros((MAX_SPOTS, 4)), flare=(0.0, 0.0, 0.0, 0.0))
+        setu(self.prog, star_fx=0, fx_time=0.0, spot_count=0, spots=np.zeros((MAX_SPOTS, 4)), flare=(0.0, 0.0, 0.0, 0.0),
+             edge_fade=0.0)
         log.info("texture program compiled, up to %d ring bands per planet and %d sunspots", MAX_RING_BANDS, MAX_SPOTS)
 
     def mesh(self, mesh):

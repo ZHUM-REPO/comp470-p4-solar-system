@@ -207,7 +207,7 @@ def describe():
     lines = [f"{source.title}: {source.url} ({source.reading}; {source.read})" for source in SOURCES]
     lines.append(f"{len(OBSERVED_SSN)} observed months {min(OBSERVED_SSN)} to {max(OBSERVED_SSN)}, "
                  f"{len(PREDICTED_SSN)} predicted months {min(PREDICTED_SSN)} to {max(PREDICTED_SSN)}")
-    return lines
+    return lines + events_text()
 
 
 def when_from(start, seconds):
@@ -216,3 +216,135 @@ def when_from(start, seconds):
     except OverflowError:
         log.warning("simulated date out of range (%.3g s after %s); the Sun stays as at the start", seconds, start)
         return start
+
+Flare = namedtuple("Flare", "peak klass latitude longitude region source")
+Cme = namedtuple("Cme", "name flare time21_5 speed latitude longitude half_angle arrival source")
+Note = namedtuple("Note", "when text source")
+
+DONKI = "NASA DONKI"
+DONKI_FLARES = "https://kauai.ccmc.gsfc.nasa.gov/DONKI/view/FLR/"
+FLARES = [
+    Flare(datetime(2025, 5, 13, 15, 38), "X1.2", 7.0, 80.0, "14086", f"{DONKI_FLARES}38840/2 (N07W80)"),
+    Flare(datetime(2025, 6, 19, 23, 50), "X1.9", 19.0, 38.0, "14114", f"{DONKI_FLARES}39625/2 (N19W38)"),
+    Flare(datetime(2025, 11, 10, 9, 19), "X1.2", 25.0, 16.0, "14274", f"{DONKI_FLARES}42570/2 (N25W16)"),
+    Flare(datetime(2025, 11, 11, 10, 4), "X5.1", 27.0, 27.0, "14274", f"{DONKI_FLARES}42610/2 (N27W27)"),
+    Flare(datetime(2025, 12, 1, 2, 49), "X1.9", 23.0, -90.0, "14299", f"{DONKI_FLARES}43152/4 (N23E90)"),
+    Flare(datetime(2026, 1, 18, 18, 9), "X1.9", -15.0, -20.0, "14341", f"{DONKI_FLARES}44029/2 (S15E20)"),
+    Flare(datetime(2026, 2, 1, 12, 33), "X1.0", 13.0, -42.0, "14366", f"{DONKI_FLARES}44326/2 (N13E42)"),
+    Flare(datetime(2026, 2, 2, 0, 36), "X2.8", 13.0, -35.0, "14366", f"{DONKI_FLARES}44364/2 (N13E35)"),
+]
+CMES = [
+    Cme("2025-11-11T10:23:00-CME-001", "X5.1", datetime(2025, 11, 11, 11, 54), 1856.0, 24.0, 22.0, 45.0,
+        datetime(2025, 11, 12, 18, 52),
+        "direction 22/24 and Time@21.5 2025-11-11T11:54Z: https://webtools.ccmc.gsfc.nasa.gov/DONKI/view/CMEAnalysis/"
+        "42622/1; speed 1856 km/s and half width 45 deg: https://kauai.ccmc.gsfc.nasa.gov/CMEscoreboard/prediction/"
+        "detail/5044; Earth shock 2025-11-12T18:52 (IPS linked to https://kauai.ccmc.gsfc.nasa.gov/DONKI/view/GST/"
+        "42662/1)"),
+    Cme("2026-01-18T18:09:00-CME-001", "X1.9", datetime(2026, 1, 18, 19, 55), 1820.0, -6.0, -2.0, 53.0, None,
+        "'2026-01-18T19:55 lat=-6 lon=-2 rad=53 vel=1820': https://kauai.ccmc.gsfc.nasa.gov/DONKI/report/"
+        "generateEnlilInputs/WSAENLIL/2026-01-17/2026-01-18/PDF?mostAccurateOnly=false"),
+]
+NOAA_SCALE = Source("NOAA SWPC: NOAA Space Weather Scales", "https://www.spaceweather.gov/noaa-scales-explanation",
+                    "'Kp = 5 (G1) Kp = 6 (G2) Kp = 7 (G3) Kp = 8, 9- (G4) Kp = 9o (G5)'", READ)
+NOTES = [
+    Note(datetime(2025, 4, 16, 20, 55), "G4 (severe) geomagnetic storm at Earth (NOAA SWPC)",
+         "https://www.spaceweather.gov/news/g4-severe-geomagnetic-storm-levels-observed"),
+    Note(datetime(2025, 6, 1, 9, 0), "geomagnetic storm at Earth: Kp 8.0, G4 (NOAA Kp via NASA DONKI)",
+         "https://kauai.ccmc.gsfc.nasa.gov/DONKI/view/GST/39234/1"),
+    Note(datetime(2025, 11, 12, 1, 20), "G4 (severe) geomagnetic storm at Earth (NOAA SWPC)",
+         "https://www.spaceweather.gov/news/g4-severe-storm-levels-reached"),
+    Note(datetime(2025, 11, 12, 18, 52), "the CME from the X5.1 flare reaches Earth (NASA DONKI)",
+         "https://kauai.ccmc.gsfc.nasa.gov/DONKI/view/GST/42662/1"),
+    Note(datetime(2026, 1, 19, 21, 0), "geomagnetic storm at Earth: Kp 8.33, G4 (NOAA Kp via NASA DONKI)",
+         "https://webtools.ccmc.gsfc.nasa.gov/DONKI/view/GST/44061/1"),
+    Note(datetime(2026, 1, 20, 0, 0), "geomagnetic storm at Earth: Kp 8.67, G4 (NOAA Kp via NASA DONKI)",
+         "https://webtools.ccmc.gsfc.nasa.gov/DONKI/view/GST/44061/1"),
+]
+FLASH_REAL_S = 2.5
+CME_FADE_AU = 1.6
+AU_KM = 149597870.7
+
+
+def unit(v):
+    v = np.asarray(v, dtype=float)
+    n = float(np.linalg.norm(v))
+    return v / n if n > 0.0 else v
+
+
+def heliographic(latitude, longitude, toward_earth, north):
+    north = unit(north)
+    x = unit(toward_earth - (toward_earth @ north) * north)
+    west = np.cross(north, x)
+    lat, lon = math.radians(latitude), math.radians(longitude)
+    return unit(math.cos(lat) * math.cos(lon) * x + math.cos(lat) * math.sin(lon) * west + math.sin(lat) * north)
+
+
+def crossed(previous, now, when):
+    return previous is not None and previous < when <= now
+
+
+class Activity:
+    def __init__(self):
+        self.previous = None
+        self.flashes = []
+        self.directions = {}
+        log.info("solar events: %d X-class flares, %d CMEs and %d storm notes from NASA DONKI and NOAA SWPC, "
+                 "%s to %s", len(FLARES), len(CMES), len(NOTES), min(f.peak for f in FLARES).date(),
+                 max(n.when for n in NOTES).date())
+
+    def step(self, when, real_time, sun_world, earth_world, north, to_object):
+        said = []
+        for flare in FLARES:
+            if crossed(self.previous, when, flare.peak):
+                world = heliographic(flare.latitude, flare.longitude, earth_world - sun_world, north)
+                self.flashes.append((flare, real_time, unit(to_object @ world)))
+                said.append(f"{flare.klass} flare from region {flare.region}, {flare.peak:%d %b %Y %H:%M} UTC "
+                            f"(NASA DONKI)")
+                log.info("flare %s at %s UTC from region %s (%s)", flare.klass, flare.peak, flare.region, flare.source)
+        for note in NOTES:
+            if crossed(self.previous, when, note.when):
+                said.append(f"{note.text}, {note.when:%d %b %Y %H:%M} UTC")
+                log.info("space weather: %s at %s UTC (%s)", note.text, note.when, note.source)
+        for cme in CMES:
+            if cme.name not in self.directions and when >= cme.time21_5:
+                self.directions[cme.name] = heliographic(cme.latitude, cme.longitude, earth_world - sun_world, north)
+                log.info("CME %s leaves the Sun at %.0f km/s (%s)", cme.name, cme.speed, cme.source)
+        self.previous = when
+        self.flashes = [item for item in self.flashes if real_time - item[1] < FLASH_REAL_S]
+        return self.flare(when, real_time), self.cmes(when), said
+
+    def flare(self, when, real_time):
+        best = (0.0, 0.0, 0.0, 0.0)
+        for flare, started, direction in self.flashes:
+            age = real_time - started
+            level = min(max(age, 0.03) / 0.15, 1.0) * max(0.0, 1.0 - age / FLASH_REAL_S) ** 1.5
+            if level > best[3]:
+                best = (*direction, level)
+        return best
+
+    def cmes(self, when):
+        out = []
+        for cme in CMES:
+            direction = self.directions.get(cme.name)
+            if direction is None:
+                continue
+            seconds_out = (when - cme.time21_5).total_seconds()
+            radius = 21.5 * 695700.0 + cme.speed * seconds_out
+            if radius <= 0.0 or radius > CME_FADE_AU * AU_KM:
+                continue
+            fade = 1.0 - radius / (CME_FADE_AU * AU_KM)
+            out.append((direction, radius, math.radians(cme.half_angle), fade))
+        return out
+
+    def reset(self):
+        self.previous = None
+        self.flashes = []
+        self.directions = {}
+
+
+def events_text():
+    lines = [f"flare {f.klass} {f.peak:%Y-%m-%d %H:%M} UTC, {f.source}" for f in FLARES]
+    lines += [f"CME {c.name}: {c.speed:g} km/s, half width {c.half_angle:g} deg, {c.source}" for c in CMES]
+    lines += [f"note {n.when:%Y-%m-%d %H:%M} UTC: {n.text}, {n.source}" for n in NOTES]
+    lines.append(f"{NOAA_SCALE.title}: {NOAA_SCALE.url} ({NOAA_SCALE.reading}; {NOAA_SCALE.read})")
+    return lines
