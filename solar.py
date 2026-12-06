@@ -240,9 +240,11 @@ CMES = [
         "42622/1; speed 1856 km/s and half width 45 deg: https://kauai.ccmc.gsfc.nasa.gov/CMEscoreboard/prediction/"
         "detail/5044; Earth shock 2025-11-12T18:52 (IPS linked to https://kauai.ccmc.gsfc.nasa.gov/DONKI/view/GST/"
         "42662/1)"),
-    Cme("2026-01-18T18:09:00-CME-001", "X1.9", datetime(2026, 1, 18, 19, 55), 1820.0, -6.0, -2.0, 53.0, None,
+    Cme("2026-01-18T18:09:00-CME-001", "X1.9", datetime(2026, 1, 18, 19, 55), 1820.0, -6.0, -2.0, 53.0,
+        datetime(2026, 1, 19, 18, 0),
         "'2026-01-18T19:55 lat=-6 lon=-2 rad=53 vel=1820': https://kauai.ccmc.gsfc.nasa.gov/DONKI/report/"
-        "generateEnlilInputs/WSAENLIL/2026-01-17/2026-01-18/PDF?mostAccurateOnly=false"),
+        "generateEnlilInputs/WSAENLIL/2026-01-17/2026-01-18/PDF?mostAccurateOnly=false; at Earth by the storm's "
+        "start, 2026-01-19T18:00Z: https://webtools.ccmc.gsfc.nasa.gov/DONKI/view/GST/44061/1"),
 ]
 NOAA_SCALE = Source("NOAA SWPC: NOAA Space Weather Scales", "https://www.spaceweather.gov/noaa-scales-explanation",
                     "'Kp = 5 (G1) Kp = 6 (G2) Kp = 7 (G3) Kp = 8, 9- (G4) Kp = 9o (G5)'", READ)
@@ -279,6 +281,18 @@ def heliographic(latitude, longitude, toward_earth, north):
     return unit(math.cos(lat) * math.cos(lon) * x + math.cos(lat) * math.sin(lon) * west + math.sin(lat) * north)
 
 
+def cme_radius(cme, seconds, earth_km):
+    start = 21.5 * 695700.0
+    if cme.arrival is None or not earth_km:
+        return start + cme.speed * seconds
+    trip = (cme.arrival - cme.time21_5).total_seconds()
+    slowing = max(2.0 * (start + cme.speed * trip - earth_km) / (trip * trip), 0.0)
+    if seconds <= trip:
+        return start + cme.speed * seconds - 0.5 * slowing * seconds * seconds
+    return start + cme.speed * trip - 0.5 * slowing * trip * trip + max(cme.speed - slowing * trip, 0.0) * (
+        seconds - trip)
+
+
 def crossed(previous, now, when):
     return previous is not None and previous < when <= now
 
@@ -288,6 +302,7 @@ class Activity:
         self.previous = None
         self.flashes = []
         self.directions = {}
+        self.reach = {}
         log.info("solar events: %d X-class flares, %d CMEs and %d storm notes from NASA DONKI and NOAA SWPC, "
                  "%s to %s", len(FLARES), len(CMES), len(NOTES), min(f.peak for f in FLARES).date(),
                  max(n.when for n in NOTES).date())
@@ -308,7 +323,9 @@ class Activity:
         for cme in CMES:
             if cme.name not in self.directions and when >= cme.time21_5:
                 self.directions[cme.name] = heliographic(cme.latitude, cme.longitude, earth_world - sun_world, north)
-                log.info("CME %s leaves the Sun at %.0f km/s (%s)", cme.name, cme.speed, cme.source)
+                self.reach[cme.name] = float(np.linalg.norm(earth_world - sun_world))
+                log.info("CME %s leaves the Sun at %.0f km/s and slows to reach Earth's %.4g km at %s (%s)", cme.name,
+                         cme.speed, self.reach[cme.name], cme.arrival, cme.source)
         self.previous = when
         self.flashes = [item for item in self.flashes if real_time - item[1] < FLASH_REAL_S]
         return self.flare(when, real_time), self.cmes(when), said
@@ -328,8 +345,7 @@ class Activity:
             direction = self.directions.get(cme.name)
             if direction is None:
                 continue
-            seconds_out = (when - cme.time21_5).total_seconds()
-            radius = 21.5 * 695700.0 + cme.speed * seconds_out
+            radius = cme_radius(cme, (when - cme.time21_5).total_seconds(), self.reach.get(cme.name))
             if radius <= 0.0 or radius > CME_FADE_AU * AU_KM:
                 continue
             fade = 1.0 - radius / (CME_FADE_AU * AU_KM)
@@ -340,6 +356,7 @@ class Activity:
         self.previous = None
         self.flashes = []
         self.directions = {}
+        self.reach = {}
 
 
 def events_text():

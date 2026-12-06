@@ -160,13 +160,24 @@ class EventTests(unittest.TestCase):
                                    np.eye(3))
         self.assertEqual(len(cmes), 1)
         direction, radius, half_angle, fade = cmes[0]
-        self.assertAlmostEqual(radius, 21.5 * 695700.0 + cme.speed * 36000.0, places=3)
+        self.assertAlmostEqual(radius, solar.cme_radius(cme, 36000.0, 1.5e8), places=3)
+        self.assertLess(radius, 21.5 * 695700.0 + cme.speed * 36000.0)
         self.assertAlmostEqual(half_angle, math.radians(cme.half_angle))
         np.testing.assert_allclose(direction, solar.heliographic(cme.latitude, cme.longitude, self.earth, self.north))
         self.assertTrue(0.0 < fade < 1.0)
         late = cme.time21_5 + timedelta(seconds=solar.CME_FADE_AU * solar.AU_KM / cme.speed + 3600.0)
         _, cmes, _ = activity.step(late, 2.0, self.sun, self.earth, self.north, np.eye(3))
         self.assertEqual([c for c in cmes if abs(c[1] - radius) < 1.0], [])
+
+    def test_each_cme_starts_at_its_measured_speed_and_reaches_earth_when_nasa_says(self):
+        for cme in solar.CMES:
+            trip = (cme.arrival - cme.time21_5).total_seconds()
+            self.assertAlmostEqual(solar.cme_radius(cme, 0.0, 1.48e8), 21.5 * 695700.0)
+            self.assertAlmostEqual((solar.cme_radius(cme, 1.0, 1.48e8) - solar.cme_radius(cme, 0.0, 1.48e8)),
+                                   cme.speed, delta=0.01)
+            self.assertAlmostEqual(solar.cme_radius(cme, trip, 1.48e8), 1.48e8, delta=1.0)
+            radii = [solar.cme_radius(cme, s, 1.48e8) for s in np.linspace(0.0, 2.0 * trip, 50)]
+            self.assertTrue(all(b >= a for a, b in zip(radii, radii[1:])), cme.name)
 
     def test_storm_notes_appear_when_their_time_is_passed(self):
         activity = solar.Activity()
