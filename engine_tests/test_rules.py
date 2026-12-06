@@ -1,5 +1,6 @@
 import ast
 import hashlib
+import re
 import logging
 import sys
 import tokenize
@@ -70,13 +71,15 @@ class RuleTests(unittest.TestCase):
                     self.assertIn(name.split(".")[0], allowed, f"{path.name} imports {name}")
 
     def test_common_is_unchanged(self):
-        digest = hashlib.sha256((ROOT / "common.py").read_bytes()).hexdigest()
+        digest = hashlib.sha256((ROOT / "common.py").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
         self.assertEqual(digest, COMMON_SHA256)
 
     def test_requirements_list_only_the_allowed_libraries(self):
-        listed = {line.strip() for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
-                  if line.strip()}
-        self.assertEqual(listed, {"glfw", "moderngl", "PyOpenGL", "numpy", "Pillow"})
+        lines = [line.strip() for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+                 if line.strip()]
+        names = {re.match(r"[A-Za-z0-9_.-]+", line).group(0) for line in lines}
+        self.assertEqual(names, {"glfw", "moderngl", "PyOpenGL", "numpy", "Pillow", "glcontext"})
+        self.assertTrue(all(";" in line for line in lines if line.startswith("glcontext")))
 
 
 if __name__ == "__main__":

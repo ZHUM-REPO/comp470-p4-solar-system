@@ -271,7 +271,7 @@ def build_report(results, started, seconds, frames, code):
     else:
         verdict = f"all {len(results)} parts passed"
     state, changed = code
-    common_ok = hashlib.sha256((ROOT / "common.py").read_bytes()).hexdigest() == COMMON_SHA256
+    common_ok = hashlib.sha256((ROOT / "common.py").read_bytes().replace(b"\r\n", b"\n")).hexdigest() == COMMON_SHA256
     out = ["# Run report", ""]
     out.append(f"**Result: {verdict}.**")
     out.append("")

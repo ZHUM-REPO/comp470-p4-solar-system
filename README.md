@@ -6,12 +6,28 @@ Group: Abdulaziz Al-Humaid, Yazan Alhaj Hassan, Mohammed Naser AlMarzouk, Loai Q
 
 ## Run it
 
-Python 3.10 or newer and a graphics card with OpenGL 3.3. From the repository root:
+Python 3.10 to 3.15 and a graphics card with OpenGL 3.3. From the repository root, in a fresh virtual environment so that old package versions cannot get in the way:
+
+```bash
+python -m venv .venv
+```
+
+Then activate it: `.venv\Scripts\activate` on Windows, `source .venv/bin/activate` on macOS and Linux. After that:
 
 ```bash
 pip install -r requirements.txt
 python main.py
 ```
+
+If `python` is not found, use `python3` on macOS and Linux, or `py` on Windows.
+
+`requirements.txt` asks for the package versions the project was tested with, plus limits that keep pip from having to compile anything (PyPI file lists, read 2026-12-06):
+
+- **moderngl 5.13 or newer everywhere except Intel Macs:** moderngl 5.12 looks for `libGL.so`, which many Linux systems only have with their OpenGL developer package, and then cannot start.
+- **Intel Macs:** moderngl 5.13 has no Intel Mac build, so on an Intel Mac pip takes moderngl 5.12, which has builds for Python 3.10 to 3.13 (not tested on an Intel Mac). With Python 3.14 or 3.15 on an Intel Mac, pip compiles moderngl itself, which needs Apple's command line tools (`xcode-select --install`).
+- **Python 3.15:** glcontext 3.2.0, the library moderngl uses to open its OpenGL context, has no build for Python 3.15 yet, so on 3.15 pip takes glcontext 3.1.0, which has one. Without this limit, pip would try to compile glcontext, which on Windows needs Microsoft C++ Build Tools.
+
+Python 3.10 reached its end of life in October 2026. The project still runs on it, but Python 3.12 to 3.14 is a better choice.
 
 The program opens on Earth on **1 January 2025, 00:00 TDB** with time running at 1 day per real second. Press **H** for the list of controls. Everything the program does is written to `solar_system.log` (see [Logs](#logs)).
 
