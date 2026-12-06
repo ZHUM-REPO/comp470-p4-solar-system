@@ -34,14 +34,16 @@ SLOW_FRAME_S = 0.25
 SLOW_FRAME_LOG_GAP_S = 5.0
 STATS_EVERY_S = 30.0
 GL_CHECK_EVERY = 600
+RESTART_CONFIRM_S = 3.0
 ALWAYS_SHOWN = ("star", "planet", "asteroid")
 MAX_UI_SCALE = 3.0
 ENGINE_HELP = [
     ("", ""),
     ("Left drag", "turn the camera around the selected body"),
     ("Scroll", "zoom in / out (eased)"),
-    ("Click the time bar", "slower, pause / play, faster, reverse"),
+    ("Click the time bar", "slower, pause / play, faster, restart"),
     ("Click the body panel", "mass x10 / x0.1, delete"),
+    ("R", "restart from 1 Jan 2025 (press twice within 3 s)"),
     ("G", "lighting: gamma-correct / naive"),
     ("L", "sunlight: inverse-square fall-off / flat"),
     ("O", "ring optical depth shown x1 / x100 / x10000"),
@@ -106,6 +108,7 @@ ENGINE_KEYS = {
     "L": glfw.KEY_L,
     "O": glfw.KEY_O,
     "P": glfw.KEY_P,
+    "R": glfw.KEY_R,
     "S": glfw.KEY_S,
     "Z": glfw.KEY_Z,
     "[": glfw.KEY_LEFT_BRACKET,
@@ -149,16 +152,27 @@ class Explorer:
             log.debug("asset: %s", line)
         for line in facts.describe():
             log.debug("fact: %s", line)
+        self.clock = 0.0
+        self.restart_until = None
+        self.restarts = 0
+        self.renderer = Renderer(ctx)
+        self.start_world(self.new_world())
+        extend_help()
+        log.info("ready: %d bodies, focus %s", len(self.scene.bodies), self.camera.body.name)
+
+    def new_world(self):
         records, states = bodies.load_bodies()
         log.info("loaded %d bodies for %s", len(records), bodies.START_DATE)
-        self.physics = Physics(records, states)
-        self.sandbox = sandbox.Sandbox(self.physics, records, bodies.START_EPOCH, on_change=self.on_sandbox_event)
-        self.sandbox.ui_panels = True
-        extend_help()
-        self.renderer = Renderer(ctx)
+        physics = Physics(records, states)
+        box = sandbox.Sandbox(physics, records, bodies.START_EPOCH, on_change=self.on_sandbox_event)
+        box.ui_panels = True
+        scene = Scene.from_records(box.records, box.local, physics.local_velocities())
+        return physics, box, scene
+
+    def start_world(self, world):
+        self.physics, self.sandbox, self.scene = world
         self.orbits = orbits.OrbitRings()
         self.show_small = False
-        self.scene = Scene.from_records(self.sandbox.records, self.sandbox.local, self.physics.local_velocities())
         self.camera = FocusCamera()
         start = self.sandbox.index_of.get(START_FOCUS)
         if start is None:
@@ -169,7 +183,46 @@ class Explorer:
         self.sync_focus()
         if start is not None:
             self.camera.look_from(START_DISTANCE_AU * sandbox.AU_KM, yaw=START_YAW_RAD, pitch=START_PITCH_RAD)
-        log.info("ready: %d bodies, focus %s", len(self.scene.bodies), self.camera.body.name)
+
+    def start_text(self):
+        start = self.sandbox.time.start
+        return f"{start.day} {start:%b %Y}"
+
+    def restart_armed(self):
+        return self.restart_until is not None and self.clock <= self.restart_until
+
+    def request_restart(self, source):
+        if self.restart_armed():
+            return self.restart(source)
+        self.restart_until = self.clock + RESTART_CONFIRM_S
+        log.info("restart asked for (%s) at %s; waiting %.0f s for a second press or click", source,
+                 self.sandbox.time.date_text(), RESTART_CONFIRM_S)
+        self.sandbox.say(f"press R or click Restart again within {RESTART_CONFIRM_S:.0f} s to restart from "
+                         f"{self.start_text()}")
+        return False
+
+    def restart(self, source):
+        old = self.sandbox
+        self.restart_until = None
+        log.info("restart (%s) at %s: every body, mass, date, setting and the view go back to the start", source,
+                 old.time.date_text())
+        try:
+            world = self.new_world()
+        except Exception:
+            log.exception("restart failed; the simulation goes on as it was")
+            old.say("restart failed (see solar_system.log); nothing changed")
+            return False
+        try:
+            old.release()
+        except Exception:
+            log.exception("could not release the old sandbox's drawing objects")
+        self.renderer.reset_view("restart")
+        self.start_world(world)
+        self.restarts += 1
+        self.sandbox.say(f"restarted from {self.start_text()}: every body, mass and setting as at the start")
+        log.info("restart %d done: %d bodies at %s, %s, focus %s", self.restarts, len(self.scene.bodies),
+                 self.sandbox.time.date_text(), self.sandbox.time.speed_text(), self.camera.body.name)
+        return True
 
     def sync_focus(self):
         selected = self.sandbox.selected
@@ -224,7 +277,9 @@ class Explorer:
     def run_ui_action(self, name):
         key, mods, what = ui.ACTIONS[name]
         log.info("button: %s", what)
-        if self.sandbox.on_key(key, glfw.PRESS, mods):
+        if name == "restart":
+            self.request_restart("Restart button")
+        elif self.sandbox.on_key(key, glfw.PRESS, mods):
             self.sync_focus()
 
     def zoom(self, dy):
@@ -264,6 +319,8 @@ class Explorer:
             self.renderer.cycle_ring_boost()
         elif key == glfw.KEY_P:
             self.sandbox.say(f"orbit rings {'on' if self.orbits.toggle() else 'off'}")
+        elif key == glfw.KEY_R:
+            self.request_restart("R key")
         elif key == glfw.KEY_S:
             self.toggle_small_moons()
         elif key == glfw.KEY_Z:
@@ -284,6 +341,11 @@ class Explorer:
         self.renderer.toggle_depth_demo()
 
     def update(self, dt):
+        self.clock += max(float(dt), 0.0)
+        if self.restart_until is not None and self.clock > self.restart_until:
+            self.restart_until = None
+            log.info("restart not confirmed within %.0f s; nothing changed", RESTART_CONFIRM_S)
+            self.sandbox.say("restart not confirmed; nothing changed")
         self.camera.update(dt)
         self.sandbox.frame(dt)
         if len(self.sandbox.local) != len(self.scene.bodies):
@@ -369,6 +431,7 @@ class Explorer:
         self.sandbox.drawn = visible if len(visible) == len(self.sandbox.names) else None
         self.sandbox.ui_scale = ui_scale
         self.sandbox.draw(self.camera.world_view(), self.renderer.proj, (width, height), self.win_size, self.ctx)
+        self.ui.restart_armed = self.restart_armed()
         self.ui.draw(self.ctx, self.sandbox, width, height)
         if self.ui.failed and self.sandbox.ui_panels:
             self.sandbox.ui_panels = False

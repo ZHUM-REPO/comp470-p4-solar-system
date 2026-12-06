@@ -11,7 +11,6 @@ This is the controls list for the README. Member 4 can paste it into the README'
 | Space | Pause / resume time |
 | `.` or `+` | Time faster, in steps of 1, 2, 5, 10, 30 s/s, 1, 2, 5, 10, 30 min/s, 1, 2, 5, 10 h/s, 1, 2, 5 days/s, 1, 2 weeks/s, 1, 2, 5 months/s and 1, 2, 5, 10 years/s (changed by ZZ on 6 December 2026; it was ten steps from 1 s/s to 10 years/s) |
 | `,` or `-` | Time slower |
-| R | Reverse time (the simulation runs backwards and retraces its path) |
 | M | Multiply the selected body's mass by 10 |
 | Shift+M | Divide the selected body's mass by 10 |
 | Delete or X | Delete the selected body (its moons move to its parent) |
@@ -51,3 +50,8 @@ ZZ then asked for more facts about the Sun when it is clicked. The facts live in
 
 - **`hud.py`:** `block_rect(atlas, lines, anchor, width, height)` gives the box a text block is drawn in, and `layout()` now uses it (the boxes are the same as before). ZZ's body panel calls it to stop above the status box in the bottom left when the two would share columns, as they do in the 1100 × 750 start window, instead of covering the end of the status lines.
 - **Tests:** `test_block_rect_is_the_box_layout_draws` in `tests/test_trails_hud.py` checks that the box matches what `layout()` draws for every anchor.
+
+ZZ then asked for R and the time bar's Reverse button to restart the whole simulation from the beginning, and for running time backwards to be taken out:
+
+- **R (`sandbox.py`):** R is no longer a sandbox key: it left `KEYS`, `HELP` and `on_key()`. ZZ's `main.py` now handles R and the Restart button, which put everything back as at launch after a second press within 3 s. `TimeControl.reverse()` stays, because Member 4's data check calls it.
+- **Tests:** `test_reverse_runs_backwards_and_retraces` and `test_speed_text_shows_unit_and_multiplier` call `time.reverse()` directly, and the first also checks that the sandbox no longer takes R.

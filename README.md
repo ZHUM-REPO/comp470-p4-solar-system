@@ -1,6 +1,6 @@
 # Solar System Explorer (COMP 470, P4)
 
-A Universe Sandbox-style gravity simulator of the real solar system at true scale: the Sun, the 8 planets, every moon JPL lists with an orbit, the Saturn moonlet S/2009 S1 and 9 asteroids, 475 bodies moved by N-body gravity, with time that can run faster, stop or go backwards. It covers the course core: a scene graph that inherits translation only, the Sun as an emissive sphere and point light, a gamma-correct vs naive lighting toggle, and a depth-precision demo whose depth step d²/(near·2²⁴) is shown in the title.
+A Universe Sandbox-style gravity simulator of the real solar system at true scale: the Sun, the 8 planets, every moon JPL lists with an orbit, the Saturn moonlet S/2009 S1 and 9 asteroids, 475 bodies moved by N-body gravity, with time that can run faster or slower, stop, or start again from the beginning. It covers the course core: a scene graph that inherits translation only, the Sun as an emissive sphere and point light, a gamma-correct vs naive lighting toggle, and a depth-precision demo whose depth step d²/(near·2²⁴) is shown in the title.
 
 Group: Abdulaziz Al-Humaid, Yazan Alhaj Hassan, Mohammed Naser AlMarzouk, Loai Qusay Albalawi.
 
@@ -48,7 +48,7 @@ The same list is on screen when you press H.
 | Left click | Select the nearest body on screen (only bodies that are drawn, as a sphere or an icon); a drag of more than 4 pixels does not count as a click |
 | Left drag | Turn the camera around the selected body |
 | Scroll | Zoom in / out, ×2 per wheel click, eased so each click is mostly done within a fifth of a second (no closer than 1.2 radii) |
-| Time bar (top) | Click: slower, pause / play, faster, reverse; it shows the date and the speed, e.g. "2 days/s (×172,800)" |
+| Time bar (top) | Click: slower, pause / play, faster, restart; it shows the date and the speed, e.g. "2 days/s (×172,800)" |
 | Body panel (right) | Click: mass ×10, mass ×0.1, delete; it shows the selected body's numbers, and for the Sun NASA's facts about it. Greyed buttons do not apply to this body, and hovering any button says why |
 | Tab / Shift+Tab | Select the next / previous body |
 | Backspace | Select the parent of the selected body (moon → planet → Sun) |
@@ -56,7 +56,7 @@ The same list is on screen when you press H.
 | Space | Pause / resume time |
 | `.` or `+` | Time faster, in steps of 1, 2, 5, 10, 30 s/s, then 1, 2, 5, 10, 30 min/s, 1, 2, 5, 10 h/s, 1, 2, 5 days/s, 1, 2 weeks/s, 1, 2, 5 months/s (a month is 1/12 of a 365.25-day year) and 1, 2, 5, 10 years/s |
 | `,` or `-` | Time slower |
-| R | Reverse time (the simulation runs backwards and retraces its path) |
+| R | Restart from 1 January 2025, 00:00 TDB: every body, mass and deletion, the date and speed, the trails, the selection, the view and the view settings go back to how the program starts. Press R (or click Restart) twice within 3 s; the first press only asks, and the status bar says so |
 | M / Shift+M | Multiply / divide the selected body's mass by 10 |
 | Delete or X | Delete the selected body (its moons move to its parent) |
 | T | Orbit trails: off / selected system / all bodies |
@@ -76,7 +76,7 @@ The same list is on screen when you press H.
 
 - **Bodies:** a body with a measured size is drawn as a sphere (or its shape model) while its radius on screen is at least half its icon's width. Smaller ones, and bodies with no measured size, are round icons in the body's colour with a light rim (yellow for the selected body): 14 pixels across for the Sun, 11 for planets, 8 for asteroids and 7 for moons, scaled up on screens set to a larger text size, so they stay visible however far you zoom out. The Sun, the planets and the asteroids always have icons; moons get one in the selected body's system (its moons, or its planet and the planet's other moons). The 415 moons with no measured size are tiny and mostly far from their planet, so they are hidden unless one is selected (Tab) or S is pressed; they are still simulated. Icons behind a nearer sphere are not drawn.
 - **Orbit rings:** for every planet and asteroid, and for each moon that has an icon, the orbit the body is on now around its parent, worked out from its position, velocity and the two GMs (the two-body ellipse, the same as the "rails"). The ring starts at the body and fades over one revolution, so the bright part shows where it is heading; the selected body's ring is brightest. A body on an escape path gets an open curve out to six times its present distance. P turns the rings off.
-- **Time bar (top):** slower, pause / play and faster buttons, the simulated date and time (TDB), the speed with its multiplier (minus when time runs backwards, amber when paused), and the reverse button (amber while time runs backwards).
+- **Time bar (top):** slower, pause / play and faster buttons, the simulated date and time (TDB), the speed with its multiplier (amber when paused), and the Restart button (amber while it waits for the second click).
 - **Body panel (right):** the selected body's name, parent, mass, GM, size, rotation period, speed and distance relative to its parent, "N-body" or "on rails", and the pull of every massive body on it in newtons (m/s² for a massless body), with buttons for mass ×10, mass ×0.1 and delete. For the Sun, a block headed "the real Sun (NASA Sun Fact Sheet)" comes before the pulls: its type (G2 V), surface and core temperatures, the temperature range and thickness of the photosphere and chromosphere, its mass and volume in Earths, surface gravity, escape speed, mean density, power, the mass it turns into energy each second, the gas at its surface, the 11.4-year sunspot cycle and its magnetic field. These are NASA's values for the real Sun, so they stay the same when you change its mass here. When the window is too short for the whole panel, the last line says how many lines are left out; in a narrow window the panel stops above the status bar instead of covering it.
 - **Status bar (bottom left):** how many bodies are on rails, the trail and arrow settings, and short messages.
 - **Background:** NASA's star map of the whole sky (see below), turned into the program's ecliptic frame, so the Milky Way and the constellations sit where they are in the real sky.

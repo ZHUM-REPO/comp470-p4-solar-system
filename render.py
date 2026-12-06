@@ -246,6 +246,16 @@ class Renderer:
         log.info("renderer ready: sphere of %d triangles, depth step for a %d-bit buffer, far plane fixed at %g km",
                  self.sphere.triangles, DEPTH_BITS, FAR_KM)
 
+    def reset_view(self, reason):
+        self.gamma = True
+        self.falloff = True
+        self.ring_boost_index = 0
+        self.depth_demo = False
+        self.demo_near = None
+        self.demo_ready = False
+        log.info("view settings back to the start (%s): gamma-correct lighting, inverse-square fall-off, rings x%g, "
+                 "depth demo off", reason, self.ring_boost())
+
     def toggle_gamma(self):
         self.gamma = not self.gamma
         log.info("lighting switched to %s", "gamma-correct" if self.gamma else "naive")

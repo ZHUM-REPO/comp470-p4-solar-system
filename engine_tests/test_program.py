@@ -121,7 +121,7 @@ class StartTests(ProgramCase):
         self.assertIn(self.explorer.camera.body.name, self.explorer.title())
         self.assertIn("lighting gamma-correct", self.explorer.title())
         names = [button.name for button in self.explorer.ui.buttons]
-        self.assertEqual(names, ["slower", "pause", "faster", "reverse", "mass_up", "mass_down", "delete"])
+        self.assertEqual(names, ["slower", "pause", "faster", "restart", "mass_up", "mass_down", "delete"])
 
     def test_positions_stay_equal_to_the_sandbox_while_time_runs(self):
         self.frames(20)
@@ -161,9 +161,9 @@ class MoonTests(ProgramCase):
         self.frames(20)
         for name in ("Moon", "Io", "Titan", "Triton"):
             self.assertAlmostEqual(self.sub_planet(name), 0.0, places=6, msg=name)
-        self.press(glfw.KEY_R)
+        box.time.reverse()
         self.frames(20)
-        self.press(glfw.KEY_R)
+        box.time.reverse()
         for name in ("Moon", "Io", "Titan", "Triton"):
             self.assertAlmostEqual(self.sub_planet(name), 0.0, places=6, msg=name)
         for _ in range(3):
@@ -250,10 +250,11 @@ class KeyTests(ProgramCase):
 
     def test_sandbox_keys_reach_the_sandbox_and_not_the_view(self):
         renderer, box = self.explorer.renderer, self.explorer.sandbox
-        self.assertTrue(self.press(glfw.KEY_R))
-        self.assertEqual(box.time.direction, -1)
+        paused = box.time.paused
+        self.assertTrue(self.press(glfw.KEY_SPACE))
+        self.assertEqual(box.time.paused, not paused)
         self.assertEqual(renderer.ring_boost(), 1.0)
-        self.press(glfw.KEY_R)
+        self.press(glfw.KEY_SPACE)
         mode = box.trail_mode
         self.assertTrue(self.press(glfw.KEY_T))
         self.assertNotEqual(box.trail_mode, mode)
@@ -530,7 +531,7 @@ class UITests(ProgramCase):
             box.select(start, "test")
             self.explorer.sync_focus()
 
-    def test_time_bar_buttons_change_speed_pause_and_direction(self):
+    def test_time_bar_buttons_change_speed_and_pause(self):
         time = self.explorer.sandbox.time
         start = time.speed_index
         self.click("faster")
@@ -543,12 +544,30 @@ class UITests(ProgramCase):
         self.assertEqual(self.button("pause").icon, "play" if time.paused else "pause")
         self.click("pause")
         self.assertEqual(time.paused, paused)
-        direction = time.direction
-        self.click("reverse")
-        self.assertEqual(time.direction, -direction)
-        self.assertEqual(self.button("reverse").active, time.direction < 0)
-        self.click("reverse")
-        self.assertEqual(time.direction, direction)
+        self.assertEqual(time.direction, 1)
+
+    def test_the_restart_button_asks_first_then_restarts_from_the_start(self):
+        explorer = main.Explorer(self.ctx)
+        try:
+            self.frames(1, explorer=explorer)
+            box = explorer.sandbox
+            self.click("faster", explorer)
+            self.frames(30, explorer=explorer)
+            self.assertGreater(box.time.t, 1.0)
+            self.assertFalse(self.button("restart", explorer).active)
+            self.click("restart", explorer)
+            self.assertIs(explorer.sandbox, box)
+            self.assertTrue(self.button("restart", explorer).active)
+            self.assertIn("click Restart again within 3 s to restart from 1 Jan 2025", box.message)
+            self.click("restart", explorer)
+            self.assertIsNot(explorer.sandbox, box)
+            self.assertEqual(explorer.restarts, 1)
+            self.assertLess(explorer.sandbox.time.t, 0.1)
+            self.assertEqual(explorer.sandbox.time.rate, 1.0)
+            self.assertFalse(self.button("restart", explorer).active)
+            self.assertTrue(explorer.sandbox.message.startswith("restarted from 1 Jan 2025"))
+        finally:
+            explorer.sandbox.release()
 
     def test_a_disabled_button_does_nothing_and_says_why(self):
         time = self.explorer.sandbox.time
@@ -609,6 +628,104 @@ class UITests(ProgramCase):
             self.in_step(explorer)
         finally:
             explorer.sandbox.release()
+
+
+class RestartTests(ProgramCase):
+    def state(self, explorer):
+        box, renderer, camera = explorer.sandbox, explorer.renderer, explorer.camera
+        return {
+            "date": box.time.date_text(seconds=True), "rate": box.time.rate, "paused": box.time.paused,
+            "direction": box.time.direction, "names": list(box.names), "selected": box.names[box.selected],
+            "focus": camera.body.name, "distance": round(camera.target_dist, 3), "yaw": camera.orbit.yaw,
+            "pitch": camera.orbit.pitch, "trails": box.trail_mode, "arrows": box.show_arrows,
+            "panel": box.show_panel, "help": box.show_help, "rings": explorer.orbits.enabled,
+            "small moons": explorer.show_small, "gamma": renderer.gamma, "falloff": renderer.falloff,
+            "ring boost": renderer.ring_boost(), "depth demo": renderer.depth_demo,
+        }
+
+    def test_r_twice_puts_everything_back_as_at_launch(self):
+        explorer = main.Explorer(self.ctx)
+        try:
+            launch = self.state(explorer)
+            positions = explorer.physics.local_positions().copy()
+            gm = explorer.physics.gm.copy()
+            self.frames(1, explorer=explorer)
+            box = explorer.sandbox
+            box.time.reverse()
+            for _ in range(5):
+                self.press(glfw.KEY_PERIOD, explorer=explorer)
+            box.select(box.index_of["Earth"], "test")
+            explorer.sync_focus()
+            self.press(glfw.KEY_M, explorer=explorer)
+            box.select(box.index_of["Phobos"], "test")
+            explorer.sync_focus()
+            self.press(glfw.KEY_DELETE, explorer=explorer)
+            for key in (glfw.KEY_T, glfw.KEY_A, glfw.KEY_I, glfw.KEY_H, glfw.KEY_P, glfw.KEY_S, glfw.KEY_G,
+                        glfw.KEY_L, glfw.KEY_O, glfw.KEY_Z):
+                self.press(key, explorer=explorer)
+            explorer.zoom(-4.0)
+            explorer.drag(80.0, 20.0)
+            self.frames(20, explorer=explorer)
+            self.press(glfw.KEY_SPACE, explorer=explorer)
+            changed = self.state(explorer)
+            self.assertEqual(sorted(k for k in launch if launch[k] != changed[k]), sorted(launch))
+            self.assertTrue(self.press(glfw.KEY_R, explorer=explorer))
+            self.assertTrue(explorer.restart_armed())
+            self.assertIs(explorer.sandbox, box)
+            self.assertIn("press R or click Restart again within 3 s", box.message)
+            self.assertTrue(self.press(glfw.KEY_R, explorer=explorer))
+            self.assertIsNot(explorer.sandbox, box)
+            self.assertFalse(explorer.restart_armed())
+            self.assertEqual(self.state(explorer), launch)
+            np.testing.assert_array_equal(explorer.physics.local_positions(), positions)
+            np.testing.assert_array_equal(explorer.physics.gm, gm)
+            self.assertEqual(len(explorer.scene.bodies), 475)
+            self.in_step(explorer)
+            self.frames(3, explorer=explorer)
+            self.assertIn("restarted from 1 Jan 2025", explorer.sandbox.message)
+        finally:
+            explorer.sandbox.release()
+
+    def test_restart_waits_three_seconds_for_the_second_press(self):
+        explorer = self.explorer
+        box = explorer.sandbox
+        self.frames(1)
+        self.assertTrue(self.press(glfw.KEY_R))
+        self.assertTrue(self.press(glfw.KEY_R, repeat=True))
+        self.assertTrue(explorer.restart_armed())
+        self.assertIs(explorer.sandbox, box)
+        self.frames(2, dt=1.0)
+        self.assertTrue(explorer.restart_armed())
+        self.frames(2, dt=1.0)
+        self.assertFalse(explorer.restart_armed())
+        self.assertEqual(box.message, "restart not confirmed; nothing changed")
+        t = box.time.t
+        self.press(glfw.KEY_R)
+        self.assertIs(explorer.sandbox, box)
+        self.assertEqual(box.time.t, t)
+        self.frames(4, dt=1.0)
+        self.assertIs(explorer.sandbox, box)
+        self.assertFalse(box.on_key(glfw.KEY_R, glfw.PRESS))
+
+    def test_a_failed_restart_keeps_the_running_simulation(self):
+        explorer = self.explorer
+        box = explorer.sandbox
+        real = main.bodies.load_bodies
+
+        def broken():
+            raise OSError("test: data files missing")
+
+        main.bodies.load_bodies = broken
+        try:
+            with self.assertLogs("main", level="ERROR") as logs:
+                self.press(glfw.KEY_R)
+                self.assertFalse(explorer.request_restart("test"))
+        finally:
+            main.bodies.load_bodies = real
+        self.assertIs(explorer.sandbox, box)
+        self.assertTrue(any("restart failed" in line for line in logs.output))
+        self.assertIn("restart failed", box.message)
+        self.frames(1)
 
 
 class EventTests(ProgramCase):

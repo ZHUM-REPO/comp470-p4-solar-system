@@ -90,7 +90,6 @@ KEYS = {
     "pause": [glfw.KEY_SPACE],
     "faster": [glfw.KEY_PERIOD, glfw.KEY_EQUAL, glfw.KEY_KP_ADD],
     "slower": [glfw.KEY_COMMA, glfw.KEY_MINUS, glfw.KEY_KP_SUBTRACT],
-    "reverse": [glfw.KEY_R],
     "next": [glfw.KEY_TAB],
     "parent": [glfw.KEY_BACKSPACE],
     "root": [glfw.KEY_HOME],
@@ -109,7 +108,6 @@ HELP = [
     ("Home", "select the Sun"),
     ("Space", "pause / resume time"),
     (". or + / , or -", "time faster / slower"),
-    ("R", "reverse time"),
     ("M / Shift+M", "multiply / divide the selected mass by 10"),
     ("Delete or X", "delete the selected body"),
     ("T", "trails: off / selected system / all bodies"),
@@ -694,9 +692,6 @@ class Sandbox:
             self.time.faster()
         elif act == "slower":
             self.time.slower()
-        elif act == "reverse":
-            self.time.reverse()
-            self.say("time runs " + ("forwards" if self.time.direction > 0 else "backwards"))
         elif act == "next":
             self.select_step(-1 if shift else 1)
         elif act == "parent":

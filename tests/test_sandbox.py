@@ -79,7 +79,9 @@ class TimeTests(unittest.TestCase):
         start = physics.local_positions().copy()
         for _ in range(30):
             sb.frame(1 / 60)
-        sb.on_key(glfw.KEY_R, glfw.PRESS)
+        self.assertFalse(sb.on_key(glfw.KEY_R, glfw.PRESS))
+        self.assertGreater(sb.time.rate, 0)
+        sb.time.reverse()
         self.assertLess(sb.time.rate, 0)
         for _ in range(30):
             sb.frame(1 / 60)
@@ -112,7 +114,7 @@ class SpeedListTests(unittest.TestCase):
         sb, _, _ = make()
         sb.time.speed_index = sandbox.speed_index("2 days")
         self.assertEqual(sb.time.speed_text(), "2 days/s (×172,800)")
-        sb.on_key(glfw.KEY_R, glfw.PRESS)
+        sb.time.reverse()
         self.assertEqual(sb.time.rate_text(), "−2 days/s (×−172,800)")
         sb.on_key(glfw.KEY_SPACE, glfw.PRESS)
         self.assertEqual(sb.time.speed_text(), "paused, −2 days/s (×−172,800)")

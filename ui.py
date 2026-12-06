@@ -40,7 +40,7 @@ ACTIONS = {
     "slower": (glfw.KEY_COMMA, 0, "Slower (, or -)"),
     "pause": (glfw.KEY_SPACE, 0, "Pause / play (Space)"),
     "faster": (glfw.KEY_PERIOD, 0, "Faster (. or +)"),
-    "reverse": (glfw.KEY_R, 0, "Run time backwards / forwards (R)"),
+    "restart": (glfw.KEY_R, 0, "Restart from 1 Jan 2025 (R): press or click twice within 3 s"),
     "mass_up": (glfw.KEY_M, 0, "Multiply the mass by 10 (M)"),
     "mass_down": (glfw.KEY_M, glfw.MOD_SHIFT, "Divide the mass by 10 (Shift+M)"),
     "delete": (glfw.KEY_DELETE, 0, "Delete this body (Delete or X)"),
@@ -147,6 +147,7 @@ class ControlUI:
         self.failed = False
         self._speed_slot = None
         self._panel_cut = None
+        self.restart_armed = False
 
     def speed_slot(self, atlas):
         if self._speed_slot is None:
@@ -171,11 +172,11 @@ class ControlUI:
         date = time.date_text(seconds=True)
         speed = time.rate_text()
         slot = self.speed_slot(atlas)
-        reverse_w = atlas.text_width("Reverse") + 2 * PAD
+        restart_w = atlas.text_width("Restart") + 2 * PAD
         buttons_w = 3 * BUTTON_W + 2 * GAP
 
         def inner_width(date_w, slot_w):
-            return buttons_w + SECTION_GAP + (date_w + SECTION_GAP if date_w else 0.0) + slot_w + SECTION_GAP + reverse_w
+            return buttons_w + SECTION_GAP + (date_w + SECTION_GAP if date_w else 0.0) + slot_w + SECTION_GAP + restart_w
 
         room = width - 2 * MARGIN - 2 * PAD
         date_w = atlas.text_width(date)
@@ -209,8 +210,8 @@ class ControlUI:
             x += date_w + SECTION_GAP
         out.text(x + (slot - atlas.text_width(speed)) / 2, text_y, speed, PAUSED if time.paused else TEXT)
         x += slot + SECTION_GAP
-        buttons.append(Button("reverse", (x, top, x + reverse_w, top + BUTTON_H), label="Reverse",
-                              active=time.direction < 0))
+        buttons.append(Button("restart", (x, top, x + restart_w, top + BUTTON_H), label="Restart",
+                              active=self.restart_armed))
 
     def body_panel(self, out, box, atlas, width, height, buttons, panels):
         lines, header = panel_lines(box)
@@ -289,6 +290,8 @@ class ControlUI:
         if button is None:
             return
         text = ACTIONS[button.name][2]
+        if button.name == "restart" and self.restart_armed:
+            text = "Click again to restart from 1 Jan 2025"
         if not button.enabled and button.reason:
             text += f": {button.reason}"
         w = atlas.text_width(text) + 2 * PAD
