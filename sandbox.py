@@ -78,6 +78,9 @@ MESSAGE_SECONDS = 4.0
 LABEL_OFFSET_PX = 8.0
 LABEL_CHAR_PX = 9.0
 LABEL_LINE_PX = 18.0
+LABEL_COLOUR = (0.86, 0.89, 0.94)
+LABEL_ALPHA = 0.6
+LABEL_SELECTED_ALPHA = 0.9
 CONSOLE_PERIOD_S = 2.0
 FAST_STEP = 0.35
 
@@ -836,7 +839,7 @@ class Sandbox:
                 covered.append(self.names[j])
                 continue
             placed.append(box)
-            colour = (1.0, 1.0, 0.6) if j == self.selected else self.colours[j]
+            colour = LABEL_COLOUR + (LABEL_SELECTED_ALPHA if j == self.selected else LABEL_ALPHA,)
             out.append((x, y, name, colour))
         if covered != self._covered:
             self._covered = covered

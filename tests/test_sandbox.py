@@ -231,6 +231,17 @@ class DrawnFilterTests(unittest.TestCase):
         self.assertTrue(sb.on_mouse_button(glfw.MOUSE_BUTTON_LEFT, glfw.RELEASE, 0, (321.0, 200.0)))
         self.assertEqual(sb.names[sb.selected], "Earth")
 
+    def test_every_label_has_the_same_colour_and_is_see_through(self):
+        sb, earth, cam, vp = self.view_on_earth(3.6e6)
+        labels = sb.labels(cam, vp)
+        self.assertGreater(len(labels), 1)
+        for _, _, text, colour in labels:
+            self.assertEqual(tuple(colour[:3]), sandbox.LABEL_COLOUR)
+            wanted = sandbox.LABEL_SELECTED_ALPHA if text.startswith("\u25b8 ") else sandbox.LABEL_ALPHA
+            self.assertEqual(colour[3], wanted)
+        self.assertLess(sandbox.LABEL_ALPHA, sandbox.LABEL_SELECTED_ALPHA)
+        self.assertLess(sandbox.LABEL_SELECTED_ALPHA, 1.0)
+
     def test_overlapping_labels_keep_the_selected_body(self):
         sb, earth, cam, vp = self.view_on_earth(3.6e6)
         near = self.texts(sb, cam, vp)

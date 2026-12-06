@@ -137,6 +137,15 @@ class AtlasTests(unittest.TestCase):
         self.assertEqual(data.shape, (6 * 5, 8))
         self.assertEqual(float(data[:, 0].min()), hud.MARGIN)
 
+    def test_label_alpha_reaches_the_text_and_its_box(self):
+        atlas = hud.GlyphAtlas(15)
+        data = hud.layout(atlas, [], [(10.0, 10.0, "x", (0.5, 0.6, 0.7, 0.6))], 800, 600)
+        self.assertEqual(data.shape, (12, 8))
+        np.testing.assert_allclose(data[:6, 7], hud.LABEL_BOX_ALPHA * 0.6, rtol=1e-6)
+        np.testing.assert_allclose(data[6:, 4:], np.tile([0.5, 0.6, 0.7, 0.6], (6, 1)), rtol=1e-6)
+        opaque = hud.layout(atlas, [], [(10.0, 10.0, "x", (1.0, 1.0, 1.0))], 800, 600)
+        np.testing.assert_allclose(opaque[6:, 7], 1.0)
+
     def test_offscreen_labels_are_dropped(self):
         atlas = hud.GlyphAtlas(15)
         self.assertEqual(len(hud.layout(atlas, [], [(-1000.0, 10.0, "x", (1, 1, 1))], 800, 600)), 0)

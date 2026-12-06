@@ -10,6 +10,7 @@ FONT_PX = 15
 PADDING = 10
 MARGIN = 12
 GUTTER = 4
+LABEL_BOX_ALPHA = 0.25
 
 FONT_CANDIDATES = [
     "DejaVuSansMono.ttf",
@@ -227,9 +228,10 @@ def layout(atlas, blocks, labels, width, height):
     for label in labels:
         x, y, text, colour = label
         if -200 < x < width and -40 < y < height:
+            alpha = float(colour[3]) if len(colour) > 3 else 1.0
             w = atlas.text_width(text)
-            builder.rect(x - 2, y, x + w + 3, y + atlas.line_height, (0.0, 0.0, 0.0, 0.45))
-            builder.text(x, y, text, (colour[0], colour[1], colour[2], 1.0))
+            builder.rect(x - 2, y, x + w + 3, y + atlas.line_height, (0.0, 0.0, 0.0, LABEL_BOX_ALPHA * alpha))
+            builder.text(x, y, text, (colour[0], colour[1], colour[2], alpha))
     for block in blocks:
         lines = [line for line in block["lines"] if line is not None]
         if not lines:
