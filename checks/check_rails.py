@@ -4,7 +4,7 @@ import numpy as np
 
 import kepler
 from checks.support import make_physics, markdown_table, setup_logging
-from physics import RAILS_OFF_STEPS, RAILS_ON_STEPS
+from physics import MASSLESS_RAILS_OFF_STEPS, MASSLESS_RAILS_ON_STEPS, RAILS_OFF_STEPS, RAILS_ON_STEPS
 
 log = logging.getLogger("checks.rails")
 BODIES = ["Sun", "Earth", "Moon"]
@@ -88,7 +88,8 @@ def run():
     ]
     text = ("### Rails\n\n"
             f"A body goes on rails when its orbit would get fewer than {RAILS_ON_STEPS:g} sub-steps per revolution, "
-            f"and comes back only once it would get at least {RAILS_OFF_STEPS:g}, so a speed near the limit cannot make it flicker. The switch "
+            f"and comes back only once it would get at least {RAILS_OFF_STEPS:g} ({MASSLESS_RAILS_ON_STEPS:g} and "
+            f"{MASSLESS_RAILS_OFF_STEPS:g} for a body without mass), so a speed near the limit cannot make it flicker. The switch "
             "uses the body's own state at that moment, so the orbit continues from where it is. Test: Sun, Earth "
             f"and Moon from JPL Horizons; {SLOW_FRAMES} frames at 1 day/s, {FAST_FRAMES} at 10 years/s, then "
             f"{SLOW_FRAMES} at 1 day/s, at {FPS:g} frames per second.\n\n"

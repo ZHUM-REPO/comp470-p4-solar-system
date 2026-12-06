@@ -47,7 +47,7 @@ Without Member 3's sandbox, call `physics.advance(sim_dt)` once per frame instea
 - **N-body leapfrog (kick-drift-kick).** States are stored relative to each parent; each step uses the body's acceleration minus its parent's, which gives the same motion as stepping world positions but keeps moons precise far from the Sun.
 - **Massive and massless.** Only bodies with a GM pull; every body feels them.
 - **Sub-steps.** Each frame's `dt` is cut into sub-steps of at most `MAX_SUBSTEP_S` = 3600 s, and at most `MAX_SUBSTEPS` = 32 per frame (both in `physics.py`).
-- **Rails.** A body goes on rails when its orbit would get fewer than 100 sub-steps per revolution and returns when it would get at least 120 (the margin stops flicker). On rails it follows the exact two-body ellipse around its parent from its own state at that moment, so it never jumps. A body on rails stops pulling others; its GM is added to its parent's for every other body. Moons of a body on rails go on rails with it.
+- **Rails.** A body goes on rails when its orbit would get fewer than 100 sub-steps per revolution and returns when it would get at least 120 (the margin stops flicker). A body without mass uses 300 and 360 (`MASSLESS_RAILS_ON_STEPS`, `MASSLESS_RAILS_OFF_STEPS`), because it pulls nothing. On rails it follows the exact two-body ellipse around its parent from its own state at that moment, so it never jumps. A body on rails stops pulling others; its GM is added to its parent's for every other body. Moons of a body on rails go on rails with it.
 
 ## Speed
 

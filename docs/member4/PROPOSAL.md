@@ -39,7 +39,7 @@ A Universe Sandbox-style gravity simulator of the real solar system at true scal
 
 ## 5. Main risk and fallback
 
-**Risk: speed.** Neptune's Naiad and Jupiter's Metis orbit in about 7 hours, so stepping every moon accurately in Python reached only about 2 simulated days per real second in a first test. **Plan:** bodies without a published mass are massless (they feel gravity but do not pull), and a body goes on rails, following its exact two-body ellipse, when its orbit gets fewer than about 100 steps. Checked on 5 December 2026 with the full data: 1.7 ms of physics per frame at 1 day/s and 6.1 ms at 100 days/s. **Fallback:** moons and asteroids always ride rails, while the Sun, the planets and the Moon stay N-body. The core is unaffected.
+**Risk: speed.** Neptune's Naiad and Jupiter's Metis orbit in about 7 hours, so stepping every moon accurately in Python reached only about 2 simulated days per real second in a first test. **Plan:** bodies without a published mass are massless (they feel gravity but do not pull), and a body goes on rails, following its exact two-body ellipse, when its orbit gets fewer than about 100 steps (300 for a massless body). Checked on 5 December 2026 with the full data: 1.7 ms of physics per frame at 1 day/s and 6.1 ms at 100 days/s. **Fallback:** moons and asteroids always ride rails, while the Sun, the planets and the Moon stay N-body. The core is unaffected.
 
 ## 6. Testing
 

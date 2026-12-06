@@ -1,6 +1,6 @@
 # Data checks (Member 4)
 
-Run 2026-12-06 01:14 UTC with `python data/check_tables.py` on Python 3.13.18, numpy 2.5.3. Start date 2025-01-01 00:00:00 TDB.
+Run 2026-12-06 04:15 UTC with `python data/check_tables.py` on Python 3.13.18, numpy 2.5.3. Start date 2025-01-01 00:00:00 TDB.
 
 Overall: pass. Took 1 s.
 
@@ -82,8 +82,8 @@ A wrong rotation would tilt whole families of orbit planes by tens of degrees; t
 
 | Speed | Physics ms per frame | Bodies on rails | Positions finite |
 |---|---|---|---|
-| 1 day/s | 1.6 | 44 | yes |
-| 100 days/s | 6.1 | 55 | yes |
+| 1 day/s | 2.8 | 47 | yes |
+| 100 days/s | 7.9 | 55 | yes |
 
 ## The full catalogue in Member 3's sandbox
 
@@ -93,7 +93,7 @@ A wrong rotation would tilt whole families of orbit planes by tens of degrees; t
 |---|---|---|
 | Sandbox built from `load_bodies()` and `START_EPOCH` | 475 bodies, date shown 2025-01-01 00:00 TDB | pass |
 | Info panel for every body | 475 of 475 without error | pass |
-| 30 frames at the default speed | 2.2 ms per frame (physics, trails, panel data) | pass |
+| 30 frames at the default speed | 2.9 ms per frame (physics, trails, panel data) | pass |
 | Jupiter's mass ×10 | accepted | pass |
 | Delete Saturn | 293 moons moved to the Sun | pass |
 | Reverse time, then compare body order | same order in sandbox and physics | pass |
