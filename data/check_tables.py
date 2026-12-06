@@ -223,7 +223,6 @@ def with_sandbox(records, states, day_s):
     date_ok = sb.time.date_text().startswith(bodies.START_EPOCH.strftime("%Y-%m-%d"))
     sb.select(sb.index_of["Jupiter"])
     mass_ok = sb.scale_mass(10.0)
-    added = sb.add_preset("star") and sb.add_preset("jupiter")
     sb.select(sb.index_of["Saturn"])
     moons = len(sb.children[sb.selected])
     deleted = sb.delete_selected()
@@ -237,7 +236,6 @@ def with_sandbox(records, states, day_s):
         ["Info panel for every body", f"{len(records) - len(failures)} of {len(records)} without error", not failures],
         [f"{SPEED_FRAMES} frames at the default speed", f"{ms:.1f} ms per frame (physics, trails, panel data)", True],
         ["Jupiter's mass ×10", "accepted" if mass_ok else "refused", mass_ok],
-        ["Add the F1 star and the F2 planet", "added" if added else "failed", added],
         ["Delete Saturn", f"{moons} moons moved to the Sun" if deleted else "failed", deleted],
         ["Reverse time, then compare body order", "same order in sandbox and physics" if same_order else "ORDER DIFFERS", same_order],
         ["Positions finite after all of this", "yes" if finite else "NO", finite],
@@ -260,7 +258,7 @@ def main():
               table([[k, n] for k, n in counts.items()] + [["total", len(records)]], ["Kind", "Bodies"]), "",
               f"{sum(1 for r in records if r['gm'])} bodies have a published GM and pull on the others; the rest are massless. "
               f"{sum(1 for r in records if r['radius_eq'])} have a published size; the rest are drawn as dots. "
-              f"{sum(1 for r in records if r['approximate'])} start from JPL's mean elements because Horizons has no state for them: "
+              f"{sum(1 for r in records if r['approximate'])} start from `moon_elements.csv` because Horizons has no state for them: "
               + ", ".join(r["name"] for r in records if r["approximate"]) + ".", ""]
 
     counted, problems = check_sources()

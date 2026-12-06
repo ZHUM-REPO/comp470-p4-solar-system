@@ -47,7 +47,7 @@ Without Member 3's sandbox, call `physics.advance(sim_dt)` once per frame instea
 - **N-body leapfrog (kick-drift-kick).** States are stored relative to each parent; each step uses the body's acceleration minus its parent's, which gives the same motion as stepping world positions but keeps moons precise far from the Sun.
 - **Massive and massless.** Only bodies with a GM pull; every body feels them.
 - **Sub-steps.** Each frame's `dt` is cut into sub-steps of at most `MAX_SUBSTEP_S` = 3600 s, and at most `MAX_SUBSTEPS` = 32 per frame (both in `physics.py`).
-- **Rails.** A body goes on rails when its orbit would get fewer than 100 sub-steps per revolution and returns when it would get at least 120 (the margin stops flicker). On rails it follows the exact two-body ellipse around its parent from its own state at that moment, so it never jumps. A body on rails stops pulling others; its GM is added to its parent's for every other body. Moons of a body on rails go on rails with it.
+- **Rails.** A body goes on rails when its orbit would get fewer than 100 sub-steps per revolution and returns when it would get at least 120 (the margin stops flicker). A body without mass uses 300 and 360 (`MASSLESS_RAILS_ON_STEPS`, `MASSLESS_RAILS_OFF_STEPS`), because it pulls nothing. On rails it follows the exact two-body ellipse around its parent from its own state at that moment, so it never jumps. A body on rails stops pulling others; its GM is added to its parent's for every other body. Moons of a body on rails go on rails with it.
 
 ## Speed
 
@@ -63,7 +63,7 @@ This takes about a minute and writes `checks/RESULTS.md`, with a log in `checks/
 
 ## For the group
 
-- **ZZ**: the checks count time in days of 86,400 s (`check_data.json`, `day_s`). This is the same value Member 3 asked about, and it needs your approval.
-- **ZZ**: `remove_body` shifts later indices down by one. `scene.py` should do the same, or the scene and the physics will name different bodies.
-- **Member 4 and ZZ**: NASA's Planetary Fact Sheet "Orbital Period" is the **tropical** period for the planets, according to its own notes page. The simulation gives **sidereal** periods, so the checks compare the planets with JPL's sidereal periods (Planetary Physical Parameters, on our source list) and show NASA's values beside them. The Moon's fact-sheet period is sidereal and is used directly.
+- **ZZ**: the checks count time in days of 86,400 s (`check_data.json`, `day_s`). This is the same value Member 3 asked about. Approved by ZZ on 6 December 2026.
+- **ZZ**: `remove_body` shifts later indices down by one. `scene.py` should do the same, or the scene and the physics will name different bodies. Done: `Scene.remove` shifts indices the same way.
+- **Member 4 and ZZ**: NASA's Planetary Fact Sheet "Orbital Period" is the **tropical** period for the planets, according to its own notes page. The simulation gives **sidereal** periods, so the checks compare the planets with JPL's sidereal periods (Planetary Physical Parameters, on our source list) and show NASA's values beside them. The Moon's fact-sheet period is sidereal and is used directly. Approved by ZZ on 6 December 2026.
 - **Member 4**: `checks/check_data.json` holds Horizons states for 2025-01-01 TDB, used only by the checks. Once `bodies.py` exists, the program uses your tables, and the checks can switch to the agreed start date.

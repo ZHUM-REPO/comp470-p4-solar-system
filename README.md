@@ -1,27 +1,53 @@
 # Solar System Explorer (COMP 470, P4)
 
-A Universe Sandbox-style gravity simulator of the real solar system at true scale: the Sun, the 8 planets, every moon JPL lists with an orbit and 9 asteroids, all moved by N-body gravity, with time that can run faster, stop or go backwards. It also covers the course core: a scene graph that inherits translation only, the Sun as an emissive sphere and point light, a gamma-correct vs naive lighting toggle, and a depth-precision demo.
+A Universe Sandbox-style gravity simulator of the real solar system at true scale: the Sun, the 8 planets, every moon JPL lists with an orbit, the Saturn moonlet S/2009 S1 and 9 asteroids, 475 bodies moved by N-body gravity, with time that can run faster, stop or go backwards. It covers the course core: a scene graph that inherits translation only, the Sun as an emissive sphere and point light, a gamma-correct vs naive lighting toggle, and a depth-precision demo whose depth step d²/(near·2²⁴) is shown in the title.
 
 Group: Abdulaziz Al-Humaid, Yazan Alhaj Hassan, Mohammed Naser AlMarzouk, Loai Qusay Albalawi.
 
 ## Run it
 
-Python 3.10 or newer. From the repository root:
+Python 3.10 to 3.15 and a graphics card with OpenGL 3.3. From the repository root, in a fresh virtual environment so that old package versions cannot get in the way:
+
+```bash
+python -m venv .venv
+```
+
+Then activate it: `.venv\Scripts\activate` on Windows, `source .venv/bin/activate` on macOS and Linux. After that:
 
 ```bash
 pip install -r requirements.txt
 python main.py
 ```
 
-The program logs what it does with Python's `logging` module. If it crashes, the traceback is written to the log file.
+If `python` is not found, use `python3` on macOS and Linux, or `py` on Windows.
+
+`requirements.txt` asks for the package versions the project was tested with, plus limits that keep pip from having to compile anything (PyPI file lists, read 2026-12-06):
+
+- **moderngl 5.13 or newer everywhere except Intel Macs:** moderngl 5.12 looks for `libGL.so`, which many Linux systems only have with their OpenGL developer package, and then cannot start.
+- **Intel Macs:** moderngl 5.13 has no Intel Mac build, so on an Intel Mac pip takes moderngl 5.12, which has builds for Python 3.10 to 3.13 (not tested on an Intel Mac). With Python 3.14 or 3.15 on an Intel Mac, pip compiles moderngl itself, which needs Apple's command line tools (`xcode-select --install`).
+- **Python 3.15:** glcontext 3.2.0, the library moderngl uses to open its OpenGL context, has no build for Python 3.15 yet, so on 3.15 pip takes glcontext 3.1.0, which has one. Without this limit, pip would try to compile glcontext, which on Windows needs Microsoft C++ Build Tools.
+
+Python 3.10 reached its end of life in October 2026. The project still runs on it, but Python 3.12 to 3.14 is a better choice.
+
+The program opens on Earth on **1 January 2025, 00:00 TDB** with time running at 1 day per real second. Press **H** for the list of controls. Everything the program does is written to `solar_system.log` (see [Logs](#logs)).
+
+To run every check and the program in one go and get one file that says what passed:
+
+```bash
+python run_report.py
+```
+
+It writes `RUN_REPORT.md` (see [Checks and the run report](#checks-and-the-run-report)).
 
 ## Controls
 
+The same list is on screen when you press H.
+
 | Key / mouse | What it does |
 |---|---|
-| Left drag | Orbit the camera |
-| Scroll | Zoom |
 | Left click | Select the nearest body (dot) on screen; a drag of more than 4 pixels does not count as a click |
+| Left drag | Turn the camera around the selected body |
+| Scroll | Zoom in / out (no closer than 1.2 radii) |
 | Tab / Shift+Tab | Select the next / previous body |
 | Backspace | Select the parent of the selected body (moon → planet → Sun) |
 | Home | Select the Sun |
@@ -31,49 +57,126 @@ The program logs what it does with Python's `logging` module. If it crashes, the
 | R | Reverse time (the simulation runs backwards and retraces its path) |
 | M / Shift+M | Multiply / divide the selected body's mass by 10 |
 | Delete or X | Delete the selected body (its moons move to its parent) |
-| F1 | Add a Sun-mass star that passes through the solar system |
-| F2 | Add a Jupiter-mass planet on a circular orbit at 3 AU |
 | T | Orbit trails: off / selected system / all bodies |
 | A | Gravity arrows on / off |
 | I | Info panel on / off |
-| H | Show / hide the controls list on screen |
-| G | Gamma-correct vs naive lighting |
-| Z | Depth-precision demo (Earth's inner shell) |
-| `[` / `]` | Halve / double the near plane |
+| H | Show / hide the controls list |
+| G | Lighting: gamma-correct / naive |
+| L | Sunlight: inverse-square fall-off / flat |
+| O | Ring optical depth shown ×1 / ×100 / ×10,000 (makes the faint rings visible) |
+| Z | Depth-precision demo on / off (selects Earth) |
+| `[` / `]` | Demo near plane: halve / double |
 | Esc | Quit |
 
-The sandbox keys come from Member 3's `docs/member3/CONTROLS.md`, and G, Z, `[`, `]` and the mouse from ZZ. ZZ: check the last four rows once the core is final.
+## What is on screen
 
-On screen: the info panel (top left) shows the selected body's name, parent, mass, GM, size, rotation period, speed and distance relative to its parent, "N-body" or "on rails", and every massive body's pull on it in newtons (m/s² for a massless body). The status bar (bottom left) shows the simulated date (TDB), speed and direction, how many bodies are on rails, and the trail and arrow settings. Gravity arrows have log-scale lengths, and labels name the selected body's system.
+- **Bodies:** a body with a measured size is drawn as a sphere (or its shape model) once its radius covers 2 pixels on screen; smaller ones, and bodies with no measured size, are coloured dots. Dots hidden behind a nearer sphere are not drawn.
+- **Info panel (top left):** the selected body's name, parent, mass, GM, size, rotation period, speed and distance relative to its parent, "N-body" or "on rails", and the pull of every massive body on it in newtons (m/s² for a massless body).
+- **Status bar (bottom left):** the simulated date (TDB), speed and direction, how many bodies are on rails, and the trail and arrow settings.
+- **Arrows and labels:** one arrow per massive body pulling on the selected body, with log-scale lengths; labels name the selected body's system.
+- **Window title:** date, speed, selected body, on-rails count, lighting mode, and the near plane with the depth step d²/(near·2²⁴) at the camera's distance d from the selected body's surface. With the depth demo on, the demo readout comes first.
+
+## How the course core is built
+
+| Core item | Where | How |
+|---|---|---|
+| Hierarchy and orbits | `scene.py`, `physics.py` | Every body stores its position relative to its parent; world = parent's world + local, so only translation is inherited and a planet's spin, tilt and flattening never reach its moons. The physics moves the bodies; `main.py` copies its positions into the scene every frame. |
+| Sun and point light | `render.py`, `shading.py` | The Sun is drawn unlit (emissive). One white point light sits at its centre; every other body uses our own per-fragment Lambert shader (`shading.py`, class `Textured`) with NASA surface maps, and the light falls off with the inverse square of the distance. An exposure set from the selected body's distance to the Sun shows that body as bright as its map or albedo, so nearer bodies look brighter and farther ones darker; key L switches the fall-off off. |
+| Gamma toggle (G) | `shading.py` | Gamma-correct: decode each sRGB texel or colour with pow(c, 2.2), light in linear light, encode once with pow(c, 1/2.2). Naive: light the sRGB numbers directly. |
+| Depth-precision demo (Z) | `render.py`, `assets.py` | Inside Earth is a hidden magenta sphere with the radius of Earth's core, 3,485 km (NASA Earth fact sheet), 2,893 km below the surface. `[` and `]` halve and double the near plane; once one depth step grows past the gap, the depth test can no longer separate the two surfaces and the sphere shows through. |
+| True scale | `render.py` | Positions stay in float64 km; each frame they are made relative to the camera before the float32 upload, so nothing jitters 4.5 × 10⁹ km from the Sun. The near plane is set every frame from the nearest surface, and the far plane (10¹² km) lies beyond every trail. |
+
+## Realistic look
+
+- **Maps:** NASA surface maps for the 8 planets and 20 moons (Blue Marble for Earth, MESSENGER for Mercury, Magellan radar for Venus, LROC for the Moon, Cassini for Jupiter, NASA/JPL maps for the rest). Saturn's and Neptune's maps have their colours matched to NASA spacecraft photos, and Uranus has one colour taken from Voyager 2's view; `derive_maps.py` rebuilds these from the NASA files. Areas no spacecraft has seen stay black, as in NASA's maps.
+- **Shapes:** NASA shape models of Bennu, Ceres, Itokawa and Vesta, scaled to their measured size; Pallas, Psyche, Ryugu and Didymos are ellipsoids with JPL's measured axes and albedo.
+- **Rings:** the rings of Jupiter, Saturn, Uranus and Neptune band by band from NASA's ring fact sheets (radii, optical depth, albedo). Saturn's and Uranus's rings cast shadows on the planet, and the planets shadow their rings.
+- **Orientation:** every body with a published pole (right ascension and declination at J2000) is tilted to it and turns with its sidereal rotation period. The 20 moons with maps keep the centre of their map, 0° longitude, toward their planet as they orbit, with their pole square to the orbit on the side toward the ecliptic north, so the Moon shows Earth its familiar near side. The IAU report on cartographic coordinates (2015) defines Io's 0° meridian by the mean direction of Jupiter; the same rule is used for the other 19.
+
+### Map and model credits
+
+Every file in `textures/` and `shapes/` is NASA's. `assets.py` records the source of each one, and `solar_system.log` lists them at start-up. The maps are read with 0° longitude in the middle and east to the right. With that reading the program shows the full Moon of 13 January 2025 with its familiar near side toward Earth, and Iapetus with its dark side leading, as Cassini saw it.
+
+| Body | File | Source |
+|---|---|---|
+| Mercury | `mercury_messenger.jpg` | MESSENGER MDIS global mosaic PIA15063 (NASA/JHU APL/Carnegie Institution of Washington), resampled from 6132×3066 |
+| Venus | `venus_magellan.jpg` | NASA/JPL-Caltech, NASA 3D Resources (Magellan radar surface, not the clouds seen from space) |
+| Earth | `earth_bmng_200405.jpg` | NASA Blue Marble Next Generation, May 2004, from the NASA WorldWind Java repository |
+| Moon | `moon_lroc.jpg` | NASA Scientific Visualization Studio, CGI Moon Kit `lroc_color_2k.jpg` (LROC WAC colour) |
+| Mars, Phobos, Deimos | `mars.jpg`, `phobos.jpg`, `deimos.jpg` | NASA/JPL-Caltech, NASA 3D Resources |
+| Jupiter | `jupiter_cassini.jpg` | Cassini ISS cylindrical map PIA07782 (NASA/JPL/Space Science Institute), resampled from 3601×1801 |
+| Io, Europa, Ganymede, Callisto | `io.jpg`, `europa.jpg`, `ganymede.jpg`, `callisto.jpg` | NASA/JPL-Caltech, NASA 3D Resources |
+| Saturn | `saturn_calibrated.jpg` | NASA/JPL-Caltech map `saturn.jpg` with its colour ratios matched to the lit disc in Cassini natural-colour view PIA06077 |
+| Mimas, Enceladus, Tethys, Dione, Rhea, Titan, Iapetus | `mimas.jpg`, … | NASA/JPL-Caltech, NASA 3D Resources |
+| Uranus | `uranus_uniform.jpg` | one colour: the median of the central 30% of the disc in Voyager 2 view PIA18182 (NASA/JPL-Caltech) |
+| Miranda, Ariel, Umbriel, Titania, Oberon | `miranda.jpg`, … | NASA/JPL-Caltech, NASA 3D Resources (Voyager 2 imaged one side; the rest is black) |
+| Neptune | `neptune_calibrated.jpg` | NASA/JPL-Caltech map `neptune.jpg` with its colour ratios matched to the central disc in Voyager 2 view PIA01492 |
+| Triton | `triton.jpg` | NASA/JPL-Caltech, NASA 3D Resources (80% unimaged, black) |
+| Ceres, Vesta, Bennu, Itokawa | `shapes/*_vtad.glb` | NASA Visualization Technology Applications and Development 3D models (science.nasa.gov/3d-resources), scaled to the JPL Small-Body Database diameter; their textures are scaled to the body's geometric albedo (Itokawa has none listed) |
+| Pallas, Psyche, Ryugu, Didymos | ellipsoids | JPL Small-Body Database extent as the three axes, grey at its geometric albedo |
+| Rings of Jupiter, Saturn, Uranus, Neptune | tables in `assets.py` | NASA NSSDCA ring fact sheets; where a sheet gives a range, the middle is used, and rings listed without a width are not drawn |
+
+`textures/saturn.jpg` and `textures/neptune.jpg` are the original NASA maps that `derive_maps.py` calibrates. To rebuild the resampled, calibrated and uniform maps from the NASA downloads: `python derive_maps.py <folder with the downloads>`.
 
 ## What is in it
 
 | Part | Owner | Files |
 |---|---|---|
-| Engine, rendering, course core | ZZ | `main.py`, `scene.py`, `render.py` |
+| Engine, rendering, course core | ZZ | `main.py`, `scene.py`, `render.py`, `shading.py`, `assets.py`, `derive_maps.py`, `textures/`, `shapes/`, `engine_tests/`, `run_report.py` |
 | Physics: N-body leapfrog, rails, checks | Member 2 | `kepler.py`, `physics.py`, `checks/` |
-| Sandbox controls and display | Member 3 | `sandbox.py`, `trails.py`, `hud.py` |
-| Data, evidence, hand-in | Member 4 | `data/`, `bodies.py`, `evidence/` |
+| Sandbox controls and display | Member 3 | `sandbox.py`, `trails.py`, `hud.py`, `tests/`, `dev/` |
+| Data, evidence, hand-in | Member 4 | `data/`, `bodies.py`, `evidence/`, `docs/member4/`, `docs/report/` |
 | Supplied course code, never changed | | `common.py` |
 
-Shared conventions: km, s and GM in km³/s²; float64 in the physics; heliocentric ecliptic J2000 axes with world (x, y, z) = ecliptic (x, z, −y); time in seconds from the start date **2025-01-01 00:00:00 TDB**.
+Each member's integration notes and report section are in `docs/member2/`, `docs/member3/` and `docs/member4/`. `dev/` holds Member 3's stand-in physics and test data, used only by his tests.
+
+Shared conventions: km, s and GM in km³/s²; float64 in the physics; ecliptic J2000 axes with world (x, y, z) = ecliptic (x, z, −y); each body's position relative to its parent (the Sun's relative to the solar-system barycentre); time in seconds from the start date **2025-01-01 00:00:00 TDB**.
 
 ## Data and sources
 
-Every number the program starts from is in `data/`, with its source and the date it was read beside it. `data/SOURCES.md` lists the sources and explains the choices and gaps:
+Every number the simulation starts from is in `data/`, with its source and the date it was read beside it. `data/SOURCES.md` lists the sources and explains the choices and gaps:
 
-- 474 bodies: the Sun, 8 planets, 456 moons (455 of the planets plus Dimorphos) and 9 asteroids;
+- 475 bodies: the Sun, 8 planets, 457 moons (456 of the planets plus Dimorphos) and 9 asteroids;
 - 58 of them have a published mass, and 60 have a measured size;
-- starting states from JPL Horizons for every body except Daphnis, whose Horizons ephemeris ends in 2018 and which starts from JPL's mean elements.
+- starting states from JPL Horizons for every body except two: Daphnis, whose Horizons ephemeris ends in 2018 and which starts from JPL's mean elements, and S/2009 S1, which has no JPL orbit and starts from a circular orbit placed from NASA's Cassini caption (`data/SOURCES.md`, Gaps).
 
-Sources: NASA NSSDCA planetary, Sun and Moon fact sheets; JPL Horizons; JPL Planetary Satellite Mean Elements and Physical Parameters; JPL Small-Body Database; JPL Approximate Positions of the Planets; IAU 2012 Resolution B2 (the AU); NIST (G); Hairer, Lubich and Wanner (2003) for the leapfrog method; COMP 470 lectures L03, L04 and L05; Marschner and Shirley, *Fundamentals of Computer Graphics*, 5th ed.
+The renderer's catalogue, `assets.py`, lists every map and shape model with its source, credit and download date, and keeps its own numbers (ring bands, the asteroids' axes and albedos, Earth's core radius) with their sources and read dates.
 
-## Checks
+Sources: NASA NSSDCA planetary, Sun, Moon and ring fact sheets; JPL Horizons; JPL Planetary Satellite Mean Elements and Physical Parameters; JPL Planetary Physical Parameters; JPL Small-Body Database; JPL Approximate Positions of the Planets; IAU 2012 Resolution B2 (the AU); NIST (G); Hairer, Lubich and Wanner (2003) for the leapfrog method; NASA image maps (Photojournal, Scientific Visualization Studio, NASA 3D Resources, Blue Marble) and NASA shape models; COMP 470 lectures L03, L04 and L05; Marschner and Shirley, *Fundamentals of Computer Graphics*, 5th ed.
 
-```bash
-python -m checks.run_all       # physics: periods, energy, time reversal, rails (Member 2), about a minute
-python data/check_tables.py    # data: sources, ranges, states, mean elements, full catalogue in the physics (Member 4), about a second
-python evidence/depth_bits.py  # depth-buffer size on this machine (Member 4)
-```
+## Checks and the run report
 
-The results are in `checks/RESULTS.md`, `data/CHECKS.md` and `evidence/EVIDENCE.md`.
+`python run_report.py` runs everything below, then the program itself for 240 frames, and writes **`RUN_REPORT.md`**: what ran and when, pass or fail for each part, the Python and library versions, the OpenGL driver, where each log is with its warning and error counts, and the full output of every part. Use `--no-window` on a machine without a display (it skips the two parts that open a window). It takes about a minute.
+
+| Part | Command | Writes |
+|---|---|---|
+| Data tables (Member 4) | `python data/check_tables.py` | `data/CHECKS.md` |
+| Body loader (Member 4) | `python bodies.py` | |
+| Physics: periods, energy, time reversal, rails (Member 2) | `python -m checks.run_all` | `checks/RESULTS.md` |
+| Sandbox tests (Member 3) | `python -m unittest discover -s tests` | |
+| Depth step predictions (Member 4) | `python evidence/depth_step.py` | |
+| Depth buffer size on this machine (Member 4) | `python evidence/depth_bits.py` | |
+| Engine tests: scene, catalogue, renderer, keys, whole program (ZZ) | `python -m unittest discover -s engine_tests -t .` | |
+
+The evidence for the depth demo and the gamma toggle is in `evidence/EVIDENCE.md`.
+
+## Logs
+
+Every file logs with Python's `logging` module, and a crash writes its traceback to the log.
+
+| Log | Written by | Look here when |
+|---|---|---|
+| `solar_system.log` | `python main.py` | the window does not open or closes, a map is missing (`could not load`, `asset file missing`), the scene and the sandbox disagree (`scene and sandbox differ`), frames are slow (`slow frame`), or OpenGL reports an error |
+| `bodies.log` | `python bodies.py` | a body is missing or starts in the wrong place |
+| `data/check_tables.log` | `python data/check_tables.py` | a data check fails |
+| `checks/checks.log` | `python -m checks.run_all` | a physics check fails |
+| `evidence/evidence.log` | the two evidence scripts | the depth numbers look wrong |
+| `engine_tests/engine_tests.log` | the engine tests | an engine test fails |
+| `run_report.log` | `python run_report.py` | the report itself could not run a part |
+
+## Known limits
+
+- 417 bodies have no published mass, so they feel gravity but do not pull. Fast moons ride their two-body ellipse ("on rails") when time runs fast.
+- Bodies without a measured size are dots at every distance.
+- A moon's pole is drawn square to its orbit, so the Moon's 6.7° tilt to its orbit and its slow rocking (libration) are not shown. A mapped moon whose planet is deleted stops turning.
+- Daphnis starts from JPL's mean elements, which JPL says are not meant for computing positions. S/2009 S1's orbit comes from NASA's "about 650 km" inside the B ring's edge, and its starting point along that orbit is a choice, not a measurement.

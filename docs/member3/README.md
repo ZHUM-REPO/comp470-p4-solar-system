@@ -2,13 +2,13 @@
 
 **Loai Qusay Albalawi (231120297)**, COMP 470 P4 Solar System Explorer
 
-This folder documents Member 3's part of the work split: time controls, selection, mass change, add/delete, gravity arrows and values, orbit trails, and the info panel.
+This folder documents Member 3's part of the work split: time controls, selection, mass change, delete, gravity arrows and values, orbit trails, and the info panel.
 
 ## Files
 
 | File | What it does |
 |---|---|
-| `sandbox.py` | Time controls, selection (click and keys), mass ×10 / ÷10, add/delete presets, gravity values, arrow geometry, labels, the `Sandbox` class ZZ calls each frame |
+| `sandbox.py` | Time controls, selection (click and keys), mass ×10 / ÷10, delete, gravity values, arrow geometry, labels, the `Sandbox` class ZZ calls each frame |
 | `trails.py` | Parent-relative fading orbit trails and the small line/triangle shader used for trails and arrows |
 | `hud.py` | Info panel: Pillow glyph atlas on a texture with its own shader, number formatting, console fallback |
 | `tests/` | 56 unit tests, including checks of the project rules (no comments or docstrings, logging, allowed libraries) |

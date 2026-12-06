@@ -6,7 +6,7 @@ import numpy as np
 import kepler
 import physics as physics_module
 from checks.support import ROOT, load_data, make_physics, markdown_table, setup_logging
-from physics import RAILS_OFF_STEPS, RAILS_ON_STEPS, Physics
+from physics import MASSLESS_RAILS_OFF_STEPS, MASSLESS_RAILS_ON_STEPS, RAILS_OFF_STEPS, RAILS_ON_STEPS, Physics, rails_steps
 
 log = logging.getLogger("checks.energy")
 STEP_S = physics_module.MAX_SUBSTEP_S
@@ -93,7 +93,8 @@ def catalogue_reversal():
     child = np.nonzero(physics.parent >= 0)[0]
     periods = kepler.period(pos[child], vel[child], physics.gm[physics.parent[child]] + physics.gm[child])
     steps = periods / slow_h
-    in_band = [(physics.names[i], float(n)) for i, n in zip(child, steps) if RAILS_ON_STEPS <= n < RAILS_OFF_STEPS]
+    on_steps, off_steps = rails_steps(physics.gm[child])
+    in_band = [(physics.names[i], float(n)) for i, n, lo, hi in zip(child, steps, on_steps, off_steps) if lo <= n < hi]
     plan = []
     for rate, days in CATALOGUE_PLAN:
         frame = rate / FRAME_FPS
@@ -138,7 +139,7 @@ def run():
                  ["Speed raised, then lowered", change_fwd, change_back, f"{change_err:,.0f}"]]
     text += ("\n#### Reversal after a speed change\n\n"
              f"A body goes on rails below {RAILS_ON_STEPS:g} sub-steps per orbit and comes back only once it would get at least "
-             f"{RAILS_OFF_STEPS:g}. In between it keeps the mode it already has, which stops it flickering, but it "
+             f"{RAILS_OFF_STEPS:g} ({MASSLESS_RAILS_ON_STEPS:g} and {MASSLESS_RAILS_OFF_STEPS:g} for a body without mass). In between it keeps the mode it already has, which stops it flickering, but it "
              "also means the mode depends on what happened before. Test: the Moon at "
              f"{BAND_STEPS:g} sub-steps per orbit for {BAND_ORBITS} orbits, then {FAST_FRAMES} frames at "
              f"{FAST_STEPS:g} (on rails), then the same frames in reverse order and backwards in time.\n\n"

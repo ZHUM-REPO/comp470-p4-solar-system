@@ -9,7 +9,7 @@ from bodies import load_bodies, START_EPOCH
 from physics import Physics
 from sandbox import Sandbox
 
-records, states = load_bodies()          # 474 bodies, the same order everywhere
+records, states = load_bodies()          # 475 bodies, the same order everywhere
 physics = Physics(records, states)
 sb = Sandbox(physics, records, START_EPOCH, on_change=on_sandbox_event)
 ```
@@ -38,7 +38,7 @@ A body is kept only if its own kind and every ancestor's kind are listed, so a m
 | `pole_ra`, `pole_dec` | North pole at J2000, ICRF degrees, `None` = not published |
 | `obliquity` | Degrees, the fallback where no pole is published |
 | `colour` | `"#rrggbb"` |
-| `approximate` | `True` only for Daphnis, which starts from JPL's mean elements |
+| `approximate` | `True` only for Daphnis, which starts from JPL's mean elements, and S/2009 S1, whose orbit is placed from NASA (`data/SOURCES.md`, Gaps) |
 | `state_source`, `gm_source`, … | Where each value came from, with the read date |
 | `horizons_id` | The Horizons target |
 
@@ -68,6 +68,6 @@ This recipe gives Earth 23.44° and the Sun 7.25° from world +Y, the same as NA
 
 - **Start date:** 2025-01-01 00:00:00 TDB, as Member 2's checks already use. `data/check_tables.py` confirms that his `checks/check_data.json` and `data/states.csv` agree.
 - **Member 3:** the field names are exactly the ones you asked for. G and the AU can stay in `sandbox.py` with their sources. `data/constants.csv` holds only what `bodies.py` needs (the J2000 obliquity, J2000's Julian date, the day length and the start date).
-- **ZZ:** `data/constants.csv` has `day_s = 86400`, the same value Member 2 asked you to approve. Please also approve the JPL satellite discovery page, which `data/SOURCES.md` uses only to list moons with no orbit.
+- **ZZ:** `data/constants.csv` has `day_s = 86400`, the same value Member 2 asked about, and `data/SOURCES.md` uses the JPL satellite discovery page to list moons with no orbit. ZZ approved both on 6 December 2026.
 - **Speed:** with all 474 bodies, Member 2's physics took 1.7 ms per frame at 1 day/s and 6.1 ms at 100 days/s on the test machine. With Member 3's sandbox on top it took about 3 ms per frame at the default speed (`data/CHECKS.md`).
-- **Tested together:** `python data/check_tables.py` also runs the full catalogue through Member 3's sandbox without a window when `sandbox.py` is present. It builds the sandbox from `load_bodies()` and `START_EPOCH`, opens the info panel for all 474 bodies, multiplies Jupiter's mass by 10, adds both presets, deletes Saturn and reverses time. Member 3's tests also pass against the real physics (`python -m checks.check_with_sandbox`).
+- **Tested together:** `python data/check_tables.py` also runs the full catalogue through Member 3's sandbox without a window when `sandbox.py` is present. It builds the sandbox from `load_bodies()` and `START_EPOCH`, opens the info panel for all 475 bodies, multiplies Jupiter's mass by 10, deletes Saturn and reverses time. Member 3's tests also pass against the real physics (`python -m checks.check_with_sandbox`).

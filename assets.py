@@ -111,6 +111,10 @@ ALBEDOS = {
     "Apophis": Albedo(0.35, SBDB + "99942 albedo; " + READ),
 }
 
+LOCK_SOURCE = ("IAU WGCCRE, Report of the IAU Working Group on Cartographic Coordinates and Rotational Elements: "
+               "2015 (Archinal et al. 2018, Celestial Mechanics and Dynamical Astronomy 130:22), Table 2 note a: "
+               "'The 0 meridian of Io is defined by the mean sub-Jovian direction'; read 2026-12-06")
+
 RING_SOURCES = {
     "Jupiter": "https://nssdc.gsfc.nasa.gov/planetary/factsheet/jupringfact.html; " + READ,
     "Saturn": "https://nssdc.gsfc.nasa.gov/planetary/factsheet/satringfact.html; " + READ,
@@ -205,6 +209,7 @@ def describe():
         lines.append(f"{name}: geometric albedo {entry.value:g} from {entry.source}")
     for name, bands in RINGS.items():
         lines.append(f"{name}: {len(bands)} ring bands from {RING_SOURCES[name]}")
+    lines.append(f"mapped moons keep 0 longitude toward their planet, following {LOCK_SOURCE}")
     lines.append(f"depth demo shell: a sphere of {EARTH_CORE_RADIUS_KM:g} km inside {SHELL_BODY} from "
                  f"{EARTH_CORE_SOURCE}")
     return lines

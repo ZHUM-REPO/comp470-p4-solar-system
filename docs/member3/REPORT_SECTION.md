@@ -4,7 +4,7 @@
 
 ## Purpose
 
-This part covers everything the user does to the simulation and every on-screen readout of gravity: choosing a body, running time faster, slower or backwards, changing a body's mass, adding and deleting bodies, and showing the pulls on the selected body as arrows, numbers, trails and an info panel. It changes the simulation only through Member 2's physics interface (`advance`, `set_gm`, `add_body`, `remove_body`, `pulls_on`, `local_positions`, `on_rails`), so the sandbox never touches positions or velocities directly. Figures 1–3 were taken with the development harness described under Testing. The final report should use screenshots from the merged program.
+This part covers everything the user does to the simulation and every on-screen readout of gravity: choosing a body, running time faster, slower or backwards, changing a body's mass, deleting bodies, and showing the pulls on the selected body as arrows, numbers, trails and an info panel. It changes the simulation only through Member 2's physics interface (`advance`, `set_gm`, `remove_body`, `pulls_on`, `local_positions`, `on_rails`), so the sandbox never touches positions or velocities directly. Figures 1–3 were taken with the development harness described under Testing. The final report should use screenshots from the merged program.
 
 ## Time controls
 
@@ -18,12 +18,7 @@ A body is picked by projecting every body's camera-relative position through the
 
 M multiplies the selected body's GM by 10 and Shift+M divides it by 10, through `set_gm`, so the other orbits respond on the next step. Mass is shown in kilograms as *m = GM / G*, with GM converted from km³/s² to m³/s² (× 10⁹) and *G* = 6.67430 × 10⁻¹¹ m³ kg⁻¹ s⁻² (NIST). A body without a published mass is massless in the simulation: it feels gravity but does not pull, so its mass cannot be scaled, and the panel says why.
 
-Delete removes the selected body through `remove_body`. Its moons move to its parent, as in the scene graph. The Sun, the root, cannot be deleted. Two presets can be added. Their GM, radius and rotation are copied from the loaded Sun and Jupiter records, so no physical value is typed in.
-
-- **F1, Sun-mass star:** starts 150 AU from the Sun with a 20 AU sideways offset, moving at 25 km/s. In the harness it came closest to the Sun, 17.7 AU (between the orbits of Saturn and Uranus), 28 years after it was added.
-- **F2, Jupiter-mass planet:** starts at 3 AU on a circular, prograde orbit with speed *v = √(G(M_☉ + m)/r)*.
-
-Adding the same preset again starts the new body 137.5° further round the Sun, and a start within 10⁶ km of an existing body is refused. Without this, two bodies placed at the same point have zero distance between them, and the gravity sum divides by zero; testing against the real physics found this. The start positions are converted from ecliptic to world axes with *world (x, y, z) = ecliptic (x, z, −y)*, the shared convention.
+Delete removes the selected body through `remove_body`. Its moons move to its parent, as in the scene graph. The Sun, the root, cannot be deleted.
 
 ## Gravity arrows and values
 
@@ -60,7 +55,7 @@ Before the merge, this part was tested against a stand-in physics engine that fo
 - time speed limits, pause, reverse and frame-time capping
 - picking, including bodies behind the camera and drags
 - mass scaling, including massless bodies
-- delete with re-parenting, and both presets (circular speed and prograde direction)
+- delete with re-parenting
 - force = mass × acceleration
 - the log-scale arrow lengths and arrow direction
 - trail sampling, parent-relative storage and resets

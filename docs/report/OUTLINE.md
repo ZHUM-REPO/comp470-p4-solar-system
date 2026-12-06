@@ -5,9 +5,9 @@ Each member writes their own section as Markdown in `docs/memberN/REPORT_SECTION
 | # | Section | Writer | Pages | Draft |
 |---|---|---|---|---|
 | 1 | Overview: what we built, the course core, the true-scale sandbox (one screenshot) | ZZ | 0.5 | *(to write)* |
-| 2 | Architecture: main loop, scene graph with translation-only inheritance, true-scale renderer (camera-relative float32 upload, per-frame near/far), Sun light, the "how the parts fit" diagram | ZZ | 1.5 | *(to write)* |
+| 2 | Architecture: main loop, scene graph with translation-only inheritance, true-scale renderer (camera-relative float32 upload, near plane set every frame, far plane beyond every trail), Sun light, the "how the parts fit" diagram | ZZ | 1.5 | *(to write)* |
 | 3 | Physics: N-body leapfrog, relative states, rails, checks | Member 2 | 1.5 | `docs/member2/REPORT_SECTION.md` |
-| 4 | Sandbox: time controls, selection, mass change, add/delete, gravity arrows, trails, info panel | Member 3 | 1.25 | `docs/member3/REPORT_SECTION.md` |
+| 4 | Sandbox: time controls, selection, mass change, delete, gravity arrows, trails, info panel | Member 3 | 1.25 | `docs/member3/REPORT_SECTION.md` |
 | 5 | Data and evidence: sources, gaps, data checks, depth precision and gamma in predict → run → explain | Member 4 | 1.75 | `docs/member4/REPORT_SECTION.md` |
 | 6 | Testing and limits: what was checked end to end, known limits (rails accuracy, massless bodies, mean-element moons), what we would do next | ZZ + all | 0.5 | *(to write)* |
 | 7 | References | Member 4 | 0.5 | below |

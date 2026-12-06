@@ -11,6 +11,14 @@ MAX_SUBSTEP_S = 3600.0
 MAX_SUBSTEPS = 32
 RAILS_ON_STEPS = 100.0
 RAILS_OFF_STEPS = 120.0
+MASSLESS_RAILS_ON_STEPS = 300.0
+MASSLESS_RAILS_OFF_STEPS = 360.0
+
+
+def rails_steps(gm):
+    massive = np.asarray(gm, dtype=np.float64) > 0.0
+    return (np.where(massive, RAILS_ON_STEPS, MASSLESS_RAILS_ON_STEPS),
+            np.where(massive, RAILS_OFF_STEPS, MASSLESS_RAILS_OFF_STEPS))
 
 
 def field(record, key, default=None):
@@ -147,7 +155,8 @@ class Physics:
             periods = np.full(len(child), np.inf)
             ok = mu > 0.0
             periods[ok] = kepler.period(self.pos[child[ok]], self.vel[child[ok]], mu[ok])
-            limit = np.where(old[child], RAILS_OFF_STEPS, RAILS_ON_STEPS) * abs(h)
+            on_steps, off_steps = rails_steps(self.gm[child])
+            limit = np.where(old[child], off_steps, on_steps) * abs(h)
             new = np.zeros(n, dtype=bool)
             new[child] = periods < limit
             for level in self.levels:

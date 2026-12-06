@@ -218,45 +218,6 @@ class AddDeleteTests(unittest.TestCase):
         self.assertFalse(sb.delete_selected())
         self.assertIn("Sun", sb.names)
 
-    def test_add_jupiter_mass_planet_on_circular_prograde_orbit(self):
-        sb, physics, events = make()
-        sb.on_key(glfw.KEY_F2, glfw.PRESS)
-        i = sb.index_of["Jupiter-mass planet"]
-        self.assertEqual(sb.selected, i)
-        rec = sb.records[i]
-        self.assertEqual(rec["gm"], sb.records[sb.index_of["Jupiter"]]["gm"])
-        pos, vel = events[-1]["state"]
-        r = np.linalg.norm(pos)
-        self.assertAlmostEqual(r, 3.0 * AU_KM)
-        gm = sb.current_gm(sb.root_index()) + rec["gm"]
-        self.assertAlmostEqual(np.linalg.norm(vel), math.sqrt(gm / r))
-        h_world = np.cross(pos, vel)
-        self.assertGreater(h_world[1], 0.0)
-
-    def test_add_star_twice_gets_unique_names(self):
-        sb, _, _ = make()
-        sb.add_preset("star")
-        sb.add_preset("star")
-        self.assertIn("Visitor star", sb.names)
-        self.assertIn("Visitor star 2", sb.names)
-        star = sb.records[sb.index_of["Visitor star"]]
-        self.assertEqual(star["gm"], sb.records[sb.root_index()]["gm"])
-
-    def test_repeated_presets_never_overlap(self):
-        sb, physics, events = make()
-        for _ in range(3):
-            sb.add_preset("jupiter")
-            sb.add_preset("star")
-        starts = [e["state"][0] for e in events if e["type"] == "added"]
-        for a in range(len(starts)):
-            for b in range(a + 1, len(starts)):
-                self.assertGreater(np.linalg.norm(starts[a] - starts[b]), sandbox.PRESET_CLEARANCE_KM)
-        for _ in range(10):
-            sb.frame(1 / 60)
-        self.assertTrue(np.all(np.isfinite(physics.local_positions())))
-        r = [np.linalg.norm(e["state"][0]) for e in events if e["name"].startswith("Jupiter-mass")]
-        np.testing.assert_allclose(r, 3.0 * AU_KM)
-
     def test_ecliptic_to_world_axes(self):
         np.testing.assert_array_equal(sandbox.ecliptic_to_world([1.0, 2.0, 3.0]), [1.0, 3.0, -2.0])
         x, y, z = (sandbox.ecliptic_to_world(v) for v in np.identity(3))

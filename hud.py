@@ -17,6 +17,8 @@ FONT_CANDIDATES = [
     "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
     "C:/Windows/Fonts/consola.ttf",
     "C:/Windows/Fonts/cour.ttf",
+    "consola.ttf",
+    "cour.ttf",
     "/System/Library/Fonts/Menlo.ttc",
     "/System/Library/Fonts/Monaco.ttf",
     "/Library/Fonts/Courier New.ttf",

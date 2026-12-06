@@ -15,8 +15,6 @@ This is the controls list for the README. Member 4 can paste it into the README'
 | M | Multiply the selected body's mass by 10 |
 | Shift+M | Divide the selected body's mass by 10 |
 | Delete or X | Delete the selected body (its moons move to its parent) |
-| F1 | Add a Sun-mass star that passes through the solar system |
-| F2 | Add a Jupiter-mass planet on a circular orbit at 3 AU |
 | T | Orbit trails: off / selected system / all bodies |
 | A | Gravity arrows on / off |
 | I | Info panel on / off |

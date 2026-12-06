@@ -1,12 +1,12 @@
 # Physics checks (Member 2: Yazan)
 
-Run 2026-12-05 18:07 UTC with `python -m checks.run_all` on Python 3.13.18, numpy 2.5.5. Inputs: `checks/check_data.json` (every value with its source and read date).
+Run 2026-12-06 04:15 UTC with `python -m checks.run_all` on Python 3.13.18, numpy 2.5.3. Inputs: `checks/check_data.json` (every value with its source and read date).
 
 | Check | Result | Time |
 |---|---|---|
 | Kepler solver | pass | 1 s |
-| Orbital periods | pass | 31 s |
-| Energy and time reversal | pass | 52 s |
+| Orbital periods | pass | 18 s |
+| Energy and time reversal | pass | 26 s |
 | Rails | pass | 0 s |
 | Interface | pass | 0 s |
 | Member 3's sandbox tests | pass | 0 s |
@@ -67,7 +67,7 @@ Pass: every body back within 1 km. Leapfrog and the two-body ellipse are both ti
 
 #### Reversal after a speed change
 
-A body goes on rails below 100 sub-steps per orbit and comes back only once it would get at least 120. In between it keeps the mode it already has, which stops it flickering, but it also means the mode depends on what happened before. Test: the Moon at 110 sub-steps per orbit for 2 orbits, then 10 frames at 50 (on rails), then the same frames in reverse order and backwards in time.
+A body goes on rails below 100 sub-steps per orbit and comes back only once it would get at least 120 (300 and 360 for a body without mass). In between it keeps the mode it already has, which stops it flickering, but it also means the mode depends on what happened before. Test: the Moon at 110 sub-steps per orbit for 2 orbits, then 10 frames at 50 (on rails), then the same frames in reverse order and backwards in time.
 
 | Run | Slow stretch forward | Slow stretch backward | Moon's return error (km) |
 |---|---|---|---|
@@ -76,11 +76,11 @@ A body goes on rails below 100 sub-steps per orbit and comes back only once it w
 
 With the speed raised in between, the Moon is still on rails when the slow stretch is run backwards, so it follows the two-body ellipse instead of the N-body path it took forwards, and it does not come back to its start. This is information, not pass/fail: it is the cost of the margin that stops flicker.
 
-The same effect in the full catalogue from `bodies.py` (474 bodies): 30 days at 1 day/s, 10 years at 1 year/s, then all of it backwards. The median body comes back within 0.35 km; the worst is Io, 51,146 km off. Bodies inside the margin at 1 day/s and 60 frames per second (sub-steps per orbit at the start): Io (106), Tethys (114), Telesto (114), Calypso (113). After the fast stretch they stay on rails for the slow stretch backwards.
+The same effect in the full catalogue from `bodies.py` (475 bodies): 30 days at 1 day/s, 10 years at 1 year/s, then all of it backwards. The median body comes back within 0.35 km; the worst is Io, 51,146 km off. Bodies inside the margin at 1 day/s and 60 frames per second (sub-steps per orbit at the start): Io (106), Tethys (114). After the fast stretch they stay on rails for the slow stretch backwards.
 
 ### Rails
 
-A body goes on rails when its orbit would get fewer than 100 sub-steps per revolution, and comes back only once it would get at least 120, so a speed near the limit cannot make it flicker. The switch uses the body's own state at that moment, so the orbit continues from where it is. Test: Sun, Earth and Moon from JPL Horizons; 30 frames at 1 day/s, 3 at 10 years/s, then 30 at 1 day/s, at 60 frames per second.
+A body goes on rails when its orbit would get fewer than 100 sub-steps per revolution, and comes back only once it would get at least 120 (300 and 360 for a body without mass), so a speed near the limit cannot make it flicker. The switch uses the body's own state at that moment, so the orbit continues from where it is. Test: Sun, Earth and Moon from JPL Horizons; 30 frames at 1 day/s, 3 at 10 years/s, then 30 at 1 day/s, at 60 frames per second.
 
 | Check | Setup | Result | Pass |
 |---|---|---|---|
@@ -106,7 +106,7 @@ The physics interface used by ZZ and Member 3, checked call by call on the Sun, 
 
 ### Member 3's sandbox tests
 
-Member 3's `tests/test_sandbox.py` run with `physics.Physics` in place of their stand-in `dev/fake_physics.FakePhysics`: 33 of 33 passed.
+Member 3's `tests/test_sandbox.py` run with `physics.Physics` in place of their stand-in `dev/fake_physics.FakePhysics`: 32 of 32 passed.
 
 
 ### Speed
@@ -115,9 +115,9 @@ A test system of the Sun, 8 planets and the Moon plus 40 massive and 200 massles
 
 | Speed | Sub-steps per frame | Physics ms per frame | On rails |
 |---|---|---|---|
-| 1 day/s | 1 | 2.7 | 18 of 250 |
-| 30 days/s | 12 | 6.8 | 32 of 250 |
-| 1 year/s | 32 | 10.0 | 80 of 250 |
-| 10 years/s | 32 | 8.7 | 211 of 250 |
+| 1 day/s | 1 | 1.8 | 32 of 250 |
+| 30 days/s | 12 | 4.3 | 56 of 250 |
+| 1 year/s | 32 | 6.0 | 130 of 250 |
+| 10 years/s | 32 | 4.5 | 233 of 250 |
 
 The frame budget at 60 fps is 16.7 ms for everything, drawing included. Measured on the machine that ran the checks; these are information, not pass/fail.

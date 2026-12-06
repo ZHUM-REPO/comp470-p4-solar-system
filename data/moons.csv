@@ -409,6 +409,7 @@ S/2023 S61,moon,Saturn,65301,,,,,,,,,,,,,,#d6cfae,"display choice by Member 4, n
 S/2023 S62,moon,Saturn,65302,,,,,,,,,,,,,,#d6cfae,"display choice by Member 4, not a measured value"
 S/2023 S63,moon,Saturn,65303,,,,,,,,,,,,,,#d6cfae,"display choice by Member 4, not a measured value"
 S/2009 S2,moon,Saturn,65304,,,,,,,,,,,,,,#d6cfae,"display choice by Member 4, not a measured value"
+S/2009 S1,moon,Saturn,,,,,,,,,,,,,,,#d6cfae,"display choice, the colour Member 4 gave Saturn's other small moons, not a measured value"
 Ariel,moon,Uranus,701,83.5,"JPL-SAT-PHYS: 'GM (km3/s2)' 83.5 +- 1.4, ref URA111; read 2026-12-05",578.9,"JPL-SAT-PHYS: 'Mean Radius (km)' +- 0.6; only a mean radius is published, so it is used as the equatorial radius; read 2026-12-05",,,,,,,,,,#a9d3dc,"display choice by Member 4, not a measured value"
 Umbriel,moon,Uranus,702,85.1,"JPL-SAT-PHYS: 'GM (km3/s2)' 85.1 +- 1.9, ref URA111; read 2026-12-05",584.7,"JPL-SAT-PHYS: 'Mean Radius (km)' +- 2.8; only a mean radius is published, so it is used as the equatorial radius; read 2026-12-05",,,,,,,,,,#a9d3dc,"display choice by Member 4, not a measured value"
 Titania,moon,Uranus,703,226.9,"JPL-SAT-PHYS: 'GM (km3/s2)' 226.9 +- 4.1, ref URA111; read 2026-12-05",788.9,"JPL-SAT-PHYS: 'Mean Radius (km)' +- 1.8; only a mean radius is published, so it is used as the equatorial radius; read 2026-12-05",,,,,,,,,,#a9d3dc,"display choice by Member 4, not a measured value"

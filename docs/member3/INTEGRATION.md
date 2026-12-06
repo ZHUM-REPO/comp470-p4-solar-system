@@ -36,7 +36,6 @@ while not glfw.window_should_close(window):
 
 | `event["type"]` | Other keys | ZZ's scene should |
 |---|---|---|
-| `"added"` | `index`, `name`, `record`, `state` | add a node for the new body (parent = `record["parent"]`) |
 | `"removed"` | `index`, `name`, `parent`, `children` | remove the node and move its children to `parent` |
 | `"gm"` | `index`, `name`, `gm` | nothing; listed for logging |
 
@@ -54,7 +53,7 @@ Member 2 confirmed conventions 1–5 and 10 on 2026-12-05 and added `local_veloc
 | # | Assumption | Where to change it if we agree on something else |
 |---|---|---|
 | 1 | `pulls_on(i)` returns a list of `(j, a)` pairs: `j` is the index of a massive body, `a` its pull on body `i` as an acceleration vector in **km/s²**, world axes. A dict `{j: a}` or an `(n, 3)` array also works. | `normalize_pulls` and `PULLS_ARE_KM_S2` in `sandbox.py` |
-| 2 | `add_body(record, state)`: `state = (position, velocity)` **relative to the parent**, world axes, km and km/s. It returns the new index, or appends at the end if it returns nothing. | `Sandbox.add_preset` |
+| 2 | `add_body(record, state)`: `state = (position, velocity)` **relative to the parent**, world axes, km and km/s. It returns the new index, or appends at the end if it returns nothing. | Not called by the sandbox since the F1/F2 presets were removed (ZZ, 6 Dec 2026) |
 | 3 | `remove_body(i)` moves body `i`'s children to its parent, and later indices move down by one (like `list.pop`). | `Sandbox.delete_selected` |
 | 4 | `on_rails()` returns one bool per body, or a set or list of indices. | `normalize_rails` |
 | 5 | `set_gm(i, gm)` takes GM in km³/s². | `Sandbox.scale_mass` |
@@ -74,8 +73,7 @@ Depth test on, blending off, depth writes restored to what they were. Trails are
 |---|---|
 | `G_SI = 6.67430e-11` m³ kg⁻¹ s⁻² | NIST CODATA value, read 2026-12-05 |
 | `AU_KM = 149597870.7` km | IAU 2012 Resolution B2, read 2026-12-05 |
-| `DAY_S`, `JULIAN_YEAR_S` | JPL SSD Astrodynamic Parameters, read 2026-12-05 (not on our source list; ZZ to approve) |
-| Preset star: 150 AU start, 20 AU offset, 25 km/s; preset planet at 3 AU | Scenario choices, not measurements (ZZ to approve). Their GM, radius and rotation are copied from the loaded Sun and Jupiter records, so they keep Member 4's sources. |
+| `DAY_S`, `JULIAN_YEAR_S` | JPL SSD Astrodynamic Parameters, read 2026-12-05 (not on our original source list; approved by ZZ on 2026-12-06) |
 
 If Member 4 keeps `G` and the AU in `data/`, `sandbox.py` can import them from there instead.
 
