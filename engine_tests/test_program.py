@@ -489,6 +489,11 @@ class UITests(ProgramCase):
             box.select(box.index_of["Earth"], "test")
             self.explorer.sync_focus()
             lines, header = ui.panel_lines(box)
+            self.assertEqual(lines[header], "the real Earth (NASA Earth Fact Sheet):")
+            self.assertIn("  axial tilt: 23.44°", lines)
+            box.select(box.index_of["Moon"], "test")
+            self.explorer.sync_focus()
+            lines, header = ui.panel_lines(box)
             self.assertIsNone(header)
             self.assertEqual(lines, box.info_lines())
         finally:
