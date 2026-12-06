@@ -15,15 +15,17 @@ log = logging.getLogger(__name__)
 MAX_RING_BANDS = 8
 MAX_TEXTURE_WIDTH = 2048
 MAX_MESH_TRIANGLES = 400000
+MAX_SPOTS = 24
 
 VERTEX_SHADER = """
 #version 330
 uniform mat4 model; uniform mat4 view; uniform mat4 proj;
 in vec3 in_pos; in vec3 in_nrm; in vec2 in_uv;
-out vec3 v_pos; out vec3 v_nrm; out vec2 v_uv;
+out vec3 v_pos; out vec3 v_nrm; out vec2 v_uv; out vec3 v_obj;
 void main(){
     vec4 w = model * vec4(in_pos, 1.0);
     v_pos = w.xyz;
+    v_obj = in_pos;
     v_nrm = transpose(inverse(mat3(model))) * in_nrm;
     v_uv = in_uv;
     gl_Position = proj * view * w;
@@ -31,7 +33,9 @@ void main(){
 
 FRAGMENT_SHADER = """
 #version 330
-in vec3 v_pos; in vec3 v_nrm; in vec2 v_uv;
+in vec3 v_pos; in vec3 v_nrm; in vec2 v_uv; in vec3 v_obj;
+uniform int star_fx; uniform float fx_time;
+uniform int spot_count; uniform vec4 spots[MAX_SPOTS]; uniform vec4 flare;
 uniform sampler2D tex; uniform int use_tex; uniform vec3 color;
 uniform int gamma; uniform int unlit; uniform int two_sided; uniform float emit; uniform float alpha; uniform float gain;
 uniform vec3 light_pos; uniform float exposure; uniform int falloff; uniform float night;
@@ -66,13 +70,55 @@ float sphere_shadow(vec3 p, vec3 l){
     return (t1 > 0.0 && t0 < 1.0) ? 0.0 : 1.0;
 }
 
+float hash3(vec3 p){
+    return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+}
+
+float vnoise(vec3 x){
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = mix(hash3(i), hash3(i + vec3(1.0, 0.0, 0.0)), f.x);
+    float b = mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), f.x);
+    float c = mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), f.x);
+    float d = mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), f.x);
+    return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
+}
+
+vec3 live_surface(vec3 base, vec3 p){
+    float t = fx_time;
+    vec3 drift = vec3(0.021, 0.017, -0.013) * t;
+    vec3 warp = vec3(vnoise(p * 6.0 + drift), vnoise(p * 6.0 + drift + 17.3), vnoise(p * 6.0 - drift + 31.7)) - 0.5;
+    float grain = vnoise(p * 40.0 + 3.0 * warp + vec3(0.0, 0.0, 0.35 * t));
+    float cells = vnoise(p * 14.0 + 1.5 * warp - vec3(0.05 * t));
+    float patches = vnoise(p * 3.0 + 0.5 * drift);
+    vec3 c = base * (0.60 + 0.44 * grain + 0.20 * cells + 0.12 * patches);
+    float shade = 1.0;
+    for (int i = 0; i < spot_count; i++){
+        float a = acos(clamp(dot(p, spots[i].xyz), -1.0, 1.0));
+        float r = spots[i].w;
+        float rough = 0.85 + 0.3 * vnoise(p * 60.0 + float(i) * 7.1);
+        float penumbra = 1.0 - smoothstep(0.55 * r, r * rough, a);
+        float umbra = 1.0 - smoothstep(0.25 * r, 0.45 * r, a);
+        shade = min(shade, 1.0 - 0.38 * penumbra - 0.5 * umbra);
+    }
+    c *= shade;
+    if (flare.w > 0.0){
+        float a = acos(clamp(dot(p, flare.xyz), -1.0, 1.0));
+        float core = exp(-pow(a / 0.035, 2.0));
+        float halo = exp(-pow(a / 0.12, 2.0));
+        c += flare.w * (vec3(1.0, 0.97, 0.9) * 4.0 * core + vec3(1.0, 0.8, 0.5) * 0.8 * halo);
+    }
+    return c;
+}
+
 void main(){
     vec3 N = normalize(v_nrm);
     if (!gl_FrontFacing) N = -N;
     vec4 texel = use_tex == 1 ? texture(tex, v_uv) : vec4(color, 1.0);
     vec3 base = gain * (gamma == 1 ? pow(texel.rgb, vec3(2.2)) : texel.rgb);
     vec3 c;
-    if (unlit == 1) c = base * emit;
+    if (unlit == 1) c = (star_fx == 1 ? live_surface(base, normalize(v_obj)) : base) * emit;
     else {
         vec3 L = light_pos - v_pos;
         float d2 = dot(L, L);
@@ -85,7 +131,7 @@ void main(){
     c = clamp(c, 0.0, 1.0);
     if (gamma == 1) c = pow(c, vec3(1.0 / 2.2));
     frag = vec4(c, texel.a * alpha);
-}"""
+}""".replace("MAX_SPOTS", str(MAX_SPOTS))
 
 
 def textured_sphere(nlat=64, nlon=128):
@@ -308,7 +354,8 @@ class Textured:
         self.prog = ctx.program(vertex_shader=VERTEX_SHADER, fragment_shader=FRAGMENT_SHADER)
         setu(self.prog, tex=0, use_tex=0, color=(0.8, 0.8, 0.8), gamma=1, unlit=0, two_sided=0, emit=1.0,
              alpha=1.0, gain=1.0, exposure=1.0, falloff=1, night=0.0, ring_count=0, shadow_sphere=0, light_pos=(0.0, 0.0, 0.0))
-        log.info("texture program compiled, up to %d ring bands per planet", MAX_RING_BANDS)
+        setu(self.prog, star_fx=0, fx_time=0.0, spot_count=0, spots=np.zeros((MAX_SPOTS, 4)), flare=(0.0, 0.0, 0.0, 0.0))
+        log.info("texture program compiled, up to %d ring bands per planet and %d sunspots", MAX_RING_BANDS, MAX_SPOTS)
 
     def mesh(self, mesh):
         return TexturedMesh(self.ctx, self.prog, mesh)

@@ -9,6 +9,7 @@ from engine_tests import support
 
 import hud
 import main
+import render
 import sandbox
 import ui
 
@@ -33,6 +34,7 @@ KEY_LABELS = {
     glfw.KEY_A: "A",
     glfw.KEY_I: "I",
     glfw.KEY_H: "H",
+    glfw.KEY_F: "F",
     glfw.KEY_G: "G",
     glfw.KEY_L: "L",
     glfw.KEY_O: "O",
@@ -635,6 +637,52 @@ class UITests(ProgramCase):
             explorer.sandbox.release()
 
 
+class SunSurfaceTests(ProgramCase):
+    def sun_patch(self, clock):
+        self.explorer.clock = clock
+        pixels = self.frames(1, dt=0.0).astype(float)
+        return pixels[190:290, 150:250]
+
+    def test_the_sun_surface_moves_in_real_time_and_f_turns_it_off(self):
+        explorer = self.explorer
+        box = explorer.sandbox
+        start = box.selected
+        try:
+            box.select(box.index_of["Sun"], "test")
+            explorer.sync_focus()
+            explorer.camera.look_from(2.6 * 695700.0, yaw=0.3, pitch=0.2)
+            explorer.camera.update(1.0)
+            self.assertTrue(explorer.renderer.star_fx)
+            a, b = self.sun_patch(10.0), self.sun_patch(14.0)
+            self.assertGreater(float(a.mean()), 120.0)
+            self.assertGreater(float(np.abs(a - b).mean()), 2.0)
+            self.assertTrue(self.press(glfw.KEY_F))
+            self.assertFalse(explorer.renderer.star_fx)
+            self.assertIn("live surface, spots and flares off", box.message)
+            c, d = self.sun_patch(10.0), self.sun_patch(14.0)
+            np.testing.assert_array_equal(c, d)
+            self.assertEqual(explorer.renderer.glow_gain(), 1.0)
+        finally:
+            if not explorer.renderer.star_fx:
+                self.press(glfw.KEY_F)
+            box.select(start, "test")
+            explorer.sync_focus()
+
+    def test_the_glow_flickers_a_little_and_flares_brighten_it(self):
+        renderer = self.explorer.renderer
+        gains = []
+        for t in np.linspace(0.0, 30.0, 200):
+            renderer.fx_time = float(t)
+            gains.append(renderer.glow_gain())
+        self.assertGreater(max(gains) - min(gains), 0.05)
+        self.assertLess(max(abs(g - 1.0) for g in gains), sum(amp for amp, _, _ in render.GLOW_FLICKER) + 1e-9)
+        renderer.set_solar([], (0.0, 1.0, 0.0, 1.0))
+        try:
+            self.assertGreater(renderer.glow_gain(), 1.0 + render.GLOW_FLARE_BOOST - 0.1)
+        finally:
+            renderer.set_solar([], (0.0, 0.0, 0.0, 0.0))
+
+
 class RestartTests(ProgramCase):
     def state(self, explorer):
         box, renderer, camera = explorer.sandbox, explorer.renderer, explorer.camera
@@ -646,6 +694,7 @@ class RestartTests(ProgramCase):
             "panel": box.show_panel, "help": box.show_help, "rings": explorer.orbits.enabled,
             "small moons": explorer.show_small, "gamma": renderer.gamma, "falloff": renderer.falloff,
             "ring boost": renderer.ring_boost(), "depth demo": renderer.depth_demo,
+            "sun surface": renderer.star_fx,
         }
 
     def test_r_twice_puts_everything_back_as_at_launch(self):
@@ -666,7 +715,7 @@ class RestartTests(ProgramCase):
             explorer.sync_focus()
             self.press(glfw.KEY_DELETE, explorer=explorer)
             for key in (glfw.KEY_T, glfw.KEY_A, glfw.KEY_I, glfw.KEY_H, glfw.KEY_P, glfw.KEY_S, glfw.KEY_G,
-                        glfw.KEY_L, glfw.KEY_O, glfw.KEY_Z):
+                        glfw.KEY_L, glfw.KEY_O, glfw.KEY_Z, glfw.KEY_F):
                 self.press(key, explorer=explorer)
             explorer.zoom(-4.0)
             explorer.drag(80.0, 20.0)

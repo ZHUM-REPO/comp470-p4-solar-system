@@ -47,6 +47,7 @@ ENGINE_HELP = [
     ("G", "lighting: gamma-correct / naive"),
     ("L", "sunlight: inverse-square fall-off / flat"),
     ("O", "ring optical depth shown x1 / x100 / x10000"),
+    ("F", "the Sun's live surface, spots and flares on / off"),
     ("P", "orbit rings on / off"),
     ("S", "small moons (no measured size): hidden / shown"),
     ("Z", "depth-precision demo on / off"),
@@ -104,6 +105,7 @@ def log_versions():
 
 
 ENGINE_KEYS = {
+    "F": glfw.KEY_F,
     "G": glfw.KEY_G,
     "L": glfw.KEY_L,
     "O": glfw.KEY_O,
@@ -321,6 +323,9 @@ class Explorer:
             self.sandbox.say(f"orbit rings {'on' if self.orbits.toggle() else 'off'}")
         elif key == glfw.KEY_R:
             self.request_restart("R key")
+        elif key == glfw.KEY_F:
+            state = "on" if self.renderer.toggle_star_fx() else "off"
+            self.sandbox.say(f"the Sun's live surface, spots and flares {state}")
         elif key == glfw.KEY_S:
             self.toggle_small_moons()
         elif key == glfw.KEY_Z:
@@ -426,6 +431,7 @@ class Explorer:
         self.fb_size = (width, height)
         self.win_size = tuple(win_size) if win_size is not None else (width, height)
         self.prepare_view(ui_scale)
+        self.renderer.fx_time = self.clock
         self.renderer.draw(self.scene, self.camera, self.sandbox.time.t, (width, height))
         visible = self.renderer.visible
         self.sandbox.drawn = visible if len(visible) == len(self.sandbox.names) else None

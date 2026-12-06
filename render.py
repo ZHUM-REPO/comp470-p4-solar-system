@@ -7,7 +7,7 @@ import numpy as np
 import assets
 from assets import EARTH_CORE_RADIUS_KM, SHELL_BODY, shadow_bands, shape_path, texture_path
 from common import Orbit, perspective, scale, setu, translate
-from shading import Textured, load_glb, load_image, load_stl, mean_reflectance, ring_mesh, textured_sphere
+from shading import MAX_SPOTS, Textured, load_glb, load_image, load_stl, mean_reflectance, ring_mesh, textured_sphere
 from sky import Sky
 from trails import LineRenderer
 
@@ -43,6 +43,9 @@ GLOW_MIN_PX = 56.0
 GLOW_DISC_FACTOR = 2.5
 GLOW_COLOR = (1.0, 0.86, 0.6)
 GLOW_STRENGTH = 1.0
+GLOW_FLICKER = ((0.04, 1.3, 0.0), (0.03, 2.9, 1.1), (0.02, 5.3, 2.3))
+GLOW_FLARE_BOOST = 0.8
+NO_SPOTS = np.zeros((MAX_SPOTS, 4))
 SIZED_VIEW_RADII = 4.0
 UNSIZED_VIEW_FRACTION = 0.02
 UNSIZED_VIEW_MIN_KM = 1000.0
@@ -233,6 +236,11 @@ class Renderer:
         self.depth_demo = False
         self.demo_near = None
         self.demo_ready = False
+        self.star_fx = True
+        self.fx_time = 0.0
+        self.spots = NO_SPOTS
+        self.spot_count = 0
+        self.flare = (0.0, 0.0, 0.0, 0.0)
         self.focus_distance = 1.0
         self.near = 1.0
         self.far = FAR_KM
@@ -253,8 +261,29 @@ class Renderer:
         self.depth_demo = False
         self.demo_near = None
         self.demo_ready = False
+        self.star_fx = True
         log.info("view settings back to the start (%s): gamma-correct lighting, inverse-square fall-off, rings x%g, "
-                 "depth demo off", reason, self.ring_boost())
+                 "depth demo off, the Sun's live surface on", reason, self.ring_boost())
+
+    def toggle_star_fx(self):
+        self.star_fx = not self.star_fx
+        log.info("the Sun's live surface, spots and flares %s", "on" if self.star_fx else "off")
+        return self.star_fx
+
+    def set_solar(self, spots, flare):
+        count = min(len(spots), MAX_SPOTS)
+        table = np.zeros((MAX_SPOTS, 4))
+        if count:
+            table[:count] = np.asarray(spots, dtype=float)[:count]
+        self.spots, self.spot_count = table, count
+        self.flare = tuple(float(v) for v in flare)
+
+    def glow_gain(self):
+        if not self.star_fx:
+            return 1.0
+        t = self.fx_time
+        wobble = sum(amp * math.sin(rate * t + phase) for amp, rate, phase in GLOW_FLICKER)
+        return 1.0 + wobble + GLOW_FLARE_BOOST * self.flare[3]
 
     def toggle_gamma(self):
         self.gamma = not self.gamma
@@ -443,6 +472,11 @@ class Renderer:
         emit = exposure / (body.radius_eq ** 2) if unlit else 1.0
         self.textured.set_ring_shadow(shadow_bands(body.name), rel, body.axis())
         self.textured.set(shadow_sphere=0, two_sided=0, alpha=1.0)
+        if unlit and self.star_fx:
+            self.textured.set(star_fx=1, fx_time=float(self.fx_time % 100000.0), spot_count=self.spot_count,
+                              spots=self.spots, flare=self.flare)
+        else:
+            self.textured.set(star_fx=0)
         mesh, texture = self.assets_for(body)
         if texture is not None:
             texture.use(0)
@@ -575,7 +609,7 @@ class Renderer:
         try:
             setu(self.glow_prog, u_center=(float(clip[0] / clip[3]), float(clip[1] / clip[3])),
                  u_radius=(2.0 * glow_px / width, 2.0 * glow_px / height), u_color=GLOW_COLOR,
-                 u_strength=GLOW_STRENGTH)
+                 u_strength=GLOW_STRENGTH * self.glow_gain())
             self.ctx.disable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
             self.ctx.enable(moderngl.BLEND)
             self.ctx.blend_func = moderngl.ONE, moderngl.ONE
