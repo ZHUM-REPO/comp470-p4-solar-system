@@ -1,0 +1,478 @@
+{
+ "purpose": "Inputs for Member 2's (Yazan's) physics checks only. The program's own data tables are Member 4's data/ files.",
+ "epoch": "2025-01-01 00:00:00 TDB",
+ "epoch_jd_tdb": 2460676.5,
+ "epoch_note": "check epoch chosen by Member 2 (Yazan) for the checks, not the program's agreed start date",
+ "bodies": [
+  {
+   "name": "Sun",
+   "kind": "star",
+   "parent": null,
+   "horizons_id": 10,
+   "gm": 132712440041.93938,
+   "gm_source": "JPL Horizons, target 10 physical data, read 2026-12-05",
+   "ssb_ecliptic_km": [
+    -857286.503946925,
+    -734608.8835335051,
+    26854.23265526889
+   ],
+   "ssb_ecliptic_km_s": [
+    0.01239859639798033,
+    -0.006348466611140617,
+    -0.0002037876555553517
+   ],
+   "state_source": "JPL Horizons vectors, target 10, center 500@0, ecliptic ICRF, TDB, ephemeris DE441, read 2026-12-05"
+  },
+  {
+   "name": "Mercury",
+   "kind": "planet",
+   "parent": "Sun",
+   "horizons_id": 199,
+   "gm": 22031.86855,
+   "gm_source": "JPL Horizons, target 199 physical data, read 2026-12-05",
+   "ssb_ecliptic_km": [
+    -58796991.89509091,
+    -24928204.04148239,
+    3364042.452841429
+   ],
+   "ssb_ecliptic_km_s": [
+    8.711982611106873,
+    -42.84856986770977,
+    -4.299279282370732
+   ],
+   "state_source": "JPL Horizons vectors, target 199, center 500@0, ecliptic ICRF, TDB, ephemeris DE441, read 2026-12-05"
+  },
+  {
+   "name": "Venus",
+   "kind": "planet",
+   "parent": "Sun",
+   "horizons_id": 299,
+   "gm": 324858.592,
+   "gm_source": "JPL Horizons, target 299 physical data, read 2026-12-05",
+   "ssb_ecliptic_km": [
+    66973195.34635594,
+    83371719.45245868,
+    -2731933.993919346
+   ],
+   "ssb_ecliptic_km_s": [
+    -27.35548307021769,
+    21.82743070706988,
+    1.878804135388283
+   ],
+   "state_source": "JPL Horizons vectors, target 299, center 500@0, ecliptic ICRF, TDB, ephemeris DE441, read 2026-12-05"
+  },
+  {
+   "name": "Earth",
+   "kind": "planet",
+   "parent": "Sun",
+   "horizons_id": 399,
+   "gm": 398600.435436,
+   "gm_source": "JPL Horizons, target 399 physical data, read 2026-12-05",
+   "ssb_ecliptic_km": [
+    -27587948.80287251,
+    143923958.3084676,
+    19210.64327326417
+   ],
+   "ssb_ecliptic_km_s": [
+    -29.77686364628585,
+    -5.535813340802556,
+    -0.0001943387942073826
+   ],
+   "state_source": "JPL Horizons vectors, target 399, center 500@0, ecliptic ICRF, TDB, ephemeris DE441, read 2026-12-05"
+  },
+  {
+   "name": "Moon",
+   "kind": "moon",
+   "parent": "Earth",
+   "horizons_id": 301,
+   "gm": 4902.800066,
+   "gm_source": "JPL Horizons, target 301 physical data, read 2026-12-05",
+   "ssb_ecliptic_km": [
+    -27435896.44230116,
+    143575154.6419631,
+    -11453.44989768416
+   ],
+   "ssb_ecliptic_km_s": [
+    -28.84424012475249,
+    -5.089320873036412,
+    0.03814177365090332
+   ],
+   "state_source": "JPL Horizons vectors, target 301, center 500@0, ecliptic ICRF, TDB, ephemeris DE441, read 2026-12-05"
+  },
+  {
+   "name": "Mars",
+   "kind": "planet",
+   "parent": "Sun",
+   "horizons_id": 499,
+   "gm": 42828.375662,
+   "gm_source": "JPL Horizons, target 499 physical data, read 2026-12-05",
+   "ssb_ecliptic_km": [
+    -78900381.31682469,
+    227437236.1241295,
+    6722196.400986686
+   ],
+   "ssb_ecliptic_km_s": [
+    -21.99759485544177,
+    -5.787405095472254,
+    0.4184257990340883
+   ],
+   "state_source": "JPL Horizons vectors, target 499, center 500@0, ecliptic ICRF, TDB, ephemeris mar099, read 2026-12-05"
+  },
+  {
+   "name": "Jupiter",
+   "kind": "planet",
+   "parent": "Sun",
+   "horizons_id": 599,
+   "gm": 126686531.9,
+   "gm_source": "JPL Horizons, target 599 physical data, read 2026-12-05",
+   "ssb_ecliptic_km": [
+    157123083.3020991,
+    742984048.8421507,
+    -6597049.828231782
+   ],
+   "ssb_ecliptic_km_s": [
+    -12.93244436609816,
+    3.325781476287804,
+    0.2755437569190042
+   ],
+   "state_source": "JPL Horizons vectors, target 599, center 500@0, ecliptic ICRF, TDB, ephemeris jup365_merged, read 2026-12-05"
+  },
+  {
+   "name": "Saturn",
+   "kind": "planet",
+   "parent": "Sun",
+   "horizons_id": 699,
+   "gm": 37931206.234,
+   "gm_source": "JPL Horizons, target 699 physical data, read 2026-12-05",
+   "ssb_ecliptic_km": [
+    1414498231.862034,
+    -264717213.7275474,
+    -51715518.7951041
+   ],
+   "ssb_ecliptic_km_s": [
+    1.240660798615463,
+    9.473546595187154,
+    -0.2135791731559418
+   ],
+   "state_source": "JPL Horizons vectors, target 699, center 500@0, ecliptic ICRF, TDB, ephemeris sat441l, read 2026-12-05"
+  },
+  {
+   "name": "Uranus",
+   "kind": "planet",
+   "parent": "Sun",
+   "horizons_id": 799,
+   "gm": 5793950.6103,
+   "gm_source": "JPL Horizons, target 799 physical data, read 2026-12-05",
+   "ssb_ecliptic_km": [
+    1660221941.282016,
+    2406965914.394302,
+    -12569037.03858864
+   ],
+   "ssb_ecliptic_km_s": [
+    -5.655920544550284,
+    3.549247198028906,
+    0.08651776992957205
+   ],
+   "state_source": "JPL Horizons vectors, target 799, center 500@0, ecliptic ICRF, TDB, ephemeris ura184_merged, read 2026-12-05"
+  },
+  {
+   "name": "Neptune",
+   "kind": "planet",
+   "parent": "Sun",
+   "horizons_id": 899,
+   "gm": 6835099.97,
+   "gm_source": "JPL Horizons, target 899 physical data, read 2026-12-05",
+   "ssb_ecliptic_km": [
+    4469116493.544512,
+    -95607950.04941645,
+    -101026479.2780728
+   ],
+   "ssb_ecliptic_km_s": [
+    0.08064661658743574,
+    5.46573007752451,
+    -0.1151205200907082
+   ],
+   "state_source": "JPL Horizons vectors, target 899, center 500@0, ecliptic ICRF, TDB, ephemeris nep098_merged, read 2026-12-05"
+  }
+ ],
+ "nasa_periods": [
+  {
+   "name": "Mercury",
+   "days": 88.0,
+   "source": "NASA NSSDCA Planetary Fact Sheet (metric), nssdc.gsfc.nasa.gov/planetary/factsheet/, 'Orbital Period (days)', read 2026-12-05"
+  },
+  {
+   "name": "Venus",
+   "days": 224.7,
+   "source": "NASA NSSDCA Planetary Fact Sheet (metric), nssdc.gsfc.nasa.gov/planetary/factsheet/, 'Orbital Period (days)', read 2026-12-05"
+  },
+  {
+   "name": "Earth",
+   "days": 365.2,
+   "source": "NASA NSSDCA Planetary Fact Sheet (metric), nssdc.gsfc.nasa.gov/planetary/factsheet/, 'Orbital Period (days)', read 2026-12-05"
+  },
+  {
+   "name": "Mars",
+   "days": 687.0,
+   "source": "NASA NSSDCA Planetary Fact Sheet (metric), nssdc.gsfc.nasa.gov/planetary/factsheet/, 'Orbital Period (days)', read 2026-12-05"
+  },
+  {
+   "name": "Jupiter",
+   "days": 4331.0,
+   "source": "NASA NSSDCA Planetary Fact Sheet (metric), nssdc.gsfc.nasa.gov/planetary/factsheet/, 'Orbital Period (days)', read 2026-12-05"
+  },
+  {
+   "name": "Saturn",
+   "days": 10747.0,
+   "source": "NASA NSSDCA Planetary Fact Sheet (metric), nssdc.gsfc.nasa.gov/planetary/factsheet/, 'Orbital Period (days)', read 2026-12-05"
+  },
+  {
+   "name": "Uranus",
+   "days": 30589.0,
+   "source": "NASA NSSDCA Planetary Fact Sheet (metric), nssdc.gsfc.nasa.gov/planetary/factsheet/, 'Orbital Period (days)', read 2026-12-05"
+  },
+  {
+   "name": "Neptune",
+   "days": 59800.0,
+   "source": "NASA NSSDCA Planetary Fact Sheet (metric), nssdc.gsfc.nasa.gov/planetary/factsheet/, 'Orbital Period (days)', read 2026-12-05"
+  },
+  {
+   "name": "Moon",
+   "days": 27.3217,
+   "source": "NASA NSSDCA Moon Fact Sheet, nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html, 'Revolution period (days)', read 2026-12-05"
+  }
+ ],
+ "jpl_periods": [
+  {
+   "name": "Mercury",
+   "years": 0.2408467,
+   "source": "JPL Planetary Physical Parameters, ssd.jpl.nasa.gov/planets/phys_par.html, 'Sidereal Orbital Period (y)', read 2026-12-05"
+  },
+  {
+   "name": "Venus",
+   "years": 0.61519726,
+   "source": "JPL Planetary Physical Parameters, ssd.jpl.nasa.gov/planets/phys_par.html, 'Sidereal Orbital Period (y)', read 2026-12-05"
+  },
+  {
+   "name": "Earth",
+   "years": 1.0000174,
+   "source": "JPL Planetary Physical Parameters, ssd.jpl.nasa.gov/planets/phys_par.html, 'Sidereal Orbital Period (y)', read 2026-12-05"
+  },
+  {
+   "name": "Mars",
+   "years": 1.8808476,
+   "source": "JPL Planetary Physical Parameters, ssd.jpl.nasa.gov/planets/phys_par.html, 'Sidereal Orbital Period (y)', read 2026-12-05"
+  },
+  {
+   "name": "Jupiter",
+   "years": 11.862615,
+   "source": "JPL Planetary Physical Parameters, ssd.jpl.nasa.gov/planets/phys_par.html, 'Sidereal Orbital Period (y)', read 2026-12-05"
+  },
+  {
+   "name": "Saturn",
+   "years": 29.447498,
+   "source": "JPL Planetary Physical Parameters, ssd.jpl.nasa.gov/planets/phys_par.html, 'Sidereal Orbital Period (y)', read 2026-12-05"
+  },
+  {
+   "name": "Uranus",
+   "years": 84.016846,
+   "source": "JPL Planetary Physical Parameters, ssd.jpl.nasa.gov/planets/phys_par.html, 'Sidereal Orbital Period (y)', read 2026-12-05"
+  },
+  {
+   "name": "Neptune",
+   "years": 164.79132,
+   "source": "JPL Planetary Physical Parameters, ssd.jpl.nasa.gov/planets/phys_par.html, 'Sidereal Orbital Period (y)', read 2026-12-05"
+  }
+ ],
+ "approx_elements": {
+  "source": "JPL Approximate Positions of the Planets, Table 1 (1800 AD - 2050 AD), ssd.jpl.nasa.gov/planets/approx_pos.html, read 2026-12-05",
+  "planets": [
+   {
+    "name": "Mercury",
+    "a_au": 0.38709927,
+    "e": 0.20563593,
+    "I_deg": 7.00497902,
+    "L_deg": 252.2503235,
+    "long_peri_deg": 77.45779628,
+    "long_node_deg": 48.33076593,
+    "rates_per_century": [
+     3.7e-07,
+     1.906e-05,
+     -0.00594749,
+     149472.67411175,
+     0.16047689,
+     -0.12534081
+    ]
+   },
+   {
+    "name": "Venus",
+    "a_au": 0.72333566,
+    "e": 0.00677672,
+    "I_deg": 3.39467605,
+    "L_deg": 181.9790995,
+    "long_peri_deg": 131.60246718,
+    "long_node_deg": 76.67984255,
+    "rates_per_century": [
+     3.9e-06,
+     -4.107e-05,
+     -0.0007889,
+     58517.81538729,
+     0.00268329,
+     -0.27769418
+    ]
+   },
+   {
+    "name": "EM Bary",
+    "a_au": 1.00000261,
+    "e": 0.01671123,
+    "I_deg": -1.531e-05,
+    "L_deg": 100.46457166,
+    "long_peri_deg": 102.93768193,
+    "long_node_deg": 0.0,
+    "rates_per_century": [
+     5.62e-06,
+     -4.392e-05,
+     -0.01294668,
+     35999.37244981,
+     0.32327364,
+     0.0
+    ]
+   },
+   {
+    "name": "Mars",
+    "a_au": 1.52371034,
+    "e": 0.0933941,
+    "I_deg": 1.84969142,
+    "L_deg": -4.55343205,
+    "long_peri_deg": -23.94362959,
+    "long_node_deg": 49.55953891,
+    "rates_per_century": [
+     1.847e-05,
+     7.882e-05,
+     -0.00813131,
+     19140.30268499,
+     0.44441088,
+     -0.29257343
+    ]
+   },
+   {
+    "name": "Jupiter",
+    "a_au": 5.202887,
+    "e": 0.04838624,
+    "I_deg": 1.30439695,
+    "L_deg": 34.39644051,
+    "long_peri_deg": 14.72847983,
+    "long_node_deg": 100.47390909,
+    "rates_per_century": [
+     -0.00011607,
+     -0.00013253,
+     -0.00183714,
+     3034.74612775,
+     0.21252668,
+     0.20469106
+    ]
+   },
+   {
+    "name": "Saturn",
+    "a_au": 9.53667594,
+    "e": 0.05386179,
+    "I_deg": 2.48599187,
+    "L_deg": 49.95424423,
+    "long_peri_deg": 92.59887831,
+    "long_node_deg": 113.66242448,
+    "rates_per_century": [
+     -0.0012506,
+     -0.00050991,
+     0.00193609,
+     1222.49362201,
+     -0.41897216,
+     -0.28867794
+    ]
+   },
+   {
+    "name": "Uranus",
+    "a_au": 19.18916464,
+    "e": 0.04725744,
+    "I_deg": 0.77263783,
+    "L_deg": 313.23810451,
+    "long_peri_deg": 170.9542763,
+    "long_node_deg": 74.01692503,
+    "rates_per_century": [
+     -0.00196176,
+     -4.397e-05,
+     -0.00242939,
+     428.48202785,
+     0.40805281,
+     0.04240589
+    ]
+   },
+   {
+    "name": "Neptune",
+    "a_au": 30.06992276,
+    "e": 0.00859048,
+    "I_deg": 1.77004347,
+    "L_deg": -55.12002969,
+    "long_peri_deg": 44.96476227,
+    "long_node_deg": 131.78422574,
+    "rates_per_century": [
+     0.00026291,
+     5.105e-05,
+     0.00035372,
+     218.45945325,
+     -0.32241464,
+     -0.00508664
+    ]
+   }
+  ],
+  "max_error_arcsec_arcsec_1000km": {
+   "Mercury": [
+    15,
+    1,
+    1
+   ],
+   "Venus": [
+    20,
+    1,
+    4
+   ],
+   "EM Bary": [
+    20,
+    8,
+    6
+   ],
+   "Mars": [
+    40,
+    2,
+    25
+   ],
+   "Jupiter": [
+    400,
+    10,
+    600
+   ],
+   "Saturn": [
+    600,
+    25,
+    1500
+   ],
+   "Uranus": [
+    50,
+    2,
+    1000
+   ],
+   "Neptune": [
+    10,
+    1,
+    200
+   ]
+  },
+  "max_error_source": "same page, error table for 1800 AD - 2050 AD (lambda arcsec, phi arcsec, rho 1000 km)"
+ },
+ "au_km": 149597870.7,
+ "au_source": "IAU 2012 Resolution B2, read 2026-12-05",
+ "day_s": 86400.0,
+ "day_source": "JPL Horizons vectors and the JPL approximate-positions formulae count time in days of 86400 s TDB; ZZ to approve, as for Member 3's DAY_S",
+ "julian_century_days": 36525.0,
+ "julian_century_source": "JPL Approximate Positions of the Planets, T = (Teph - 2451545.0)/36525, read 2026-12-05",
+ "nasa_periods_note": "NASA Planetary Fact Sheet Notes, nssdc.gsfc.nasa.gov/planetary/factsheet/planetfact_notes.html, read 2026-12-05: 'Orbital Period' for the planets is the tropical period (vernal equinox to vernal equinox); for the Moon it is the sidereal period."
+}
