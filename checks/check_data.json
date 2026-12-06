@@ -471,7 +471,7 @@
  "au_km": 149597870.7,
  "au_source": "IAU 2012 Resolution B2, read 2026-12-05",
  "day_s": 86400.0,
- "day_source": "JPL Horizons vectors and the JPL approximate-positions formulae count time in days of 86400 s TDB; ZZ to approve, as for Member 3's DAY_S",
+ "day_source": "JPL Horizons vectors and the JPL approximate-positions formulae count time in days of 86400 s TDB; approved by ZZ on 2026-12-06, as for Member 3's DAY_S",
  "julian_century_days": 36525.0,
  "julian_century_source": "JPL Approximate Positions of the Planets, T = (Teph - 2451545.0)/36525, read 2026-12-05",
  "nasa_periods_note": "NASA Planetary Fact Sheet Notes, nssdc.gsfc.nasa.gov/planetary/factsheet/planetfact_notes.html, read 2026-12-05: 'Orbital Period' for the planets is the tropical period (vernal equinox to vernal equinox); for the Moon it is the sidereal period."

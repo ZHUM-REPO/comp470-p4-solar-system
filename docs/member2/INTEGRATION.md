@@ -63,7 +63,7 @@ This takes about a minute and writes `checks/RESULTS.md`, with a log in `checks/
 
 ## For the group
 
-- **ZZ**: the checks count time in days of 86,400 s (`check_data.json`, `day_s`). This is the same value Member 3 asked about, and it needs your approval.
-- **ZZ**: `remove_body` shifts later indices down by one. `scene.py` should do the same, or the scene and the physics will name different bodies.
-- **Member 4 and ZZ**: NASA's Planetary Fact Sheet "Orbital Period" is the **tropical** period for the planets, according to its own notes page. The simulation gives **sidereal** periods, so the checks compare the planets with JPL's sidereal periods (Planetary Physical Parameters, on our source list) and show NASA's values beside them. The Moon's fact-sheet period is sidereal and is used directly.
+- **ZZ**: the checks count time in days of 86,400 s (`check_data.json`, `day_s`). This is the same value Member 3 asked about. Approved by ZZ on 6 December 2026.
+- **ZZ**: `remove_body` shifts later indices down by one. `scene.py` should do the same, or the scene and the physics will name different bodies. Done: `Scene.remove` shifts indices the same way.
+- **Member 4 and ZZ**: NASA's Planetary Fact Sheet "Orbital Period" is the **tropical** period for the planets, according to its own notes page. The simulation gives **sidereal** periods, so the checks compare the planets with JPL's sidereal periods (Planetary Physical Parameters, on our source list) and show NASA's values beside them. The Moon's fact-sheet period is sidereal and is used directly. Approved by ZZ on 6 December 2026.
 - **Member 4**: `checks/check_data.json` holds Horizons states for 2025-01-01 TDB, used only by the checks. Once `bodies.py` exists, the program uses your tables, and the checks can switch to the agreed start date.

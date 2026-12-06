@@ -73,7 +73,7 @@ Depth test on, blending off, depth writes restored to what they were. Trails are
 |---|---|
 | `G_SI = 6.67430e-11` m³ kg⁻¹ s⁻² | NIST CODATA value, read 2026-12-05 |
 | `AU_KM = 149597870.7` km | IAU 2012 Resolution B2, read 2026-12-05 |
-| `DAY_S`, `JULIAN_YEAR_S` | JPL SSD Astrodynamic Parameters, read 2026-12-05 (not on our source list; ZZ to approve) |
+| `DAY_S`, `JULIAN_YEAR_S` | JPL SSD Astrodynamic Parameters, read 2026-12-05 (not on our original source list; approved by ZZ on 2026-12-06) |
 
 If Member 4 keeps `G` and the AU in `data/`, `sandbox.py` can import them from there instead.
 

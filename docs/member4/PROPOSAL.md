@@ -2,7 +2,7 @@
 
 Members: Abdulaziz Al-Humaid (231120332), Yazan Alhaj Hassan (231120205), Mohammed Naser AlMarzouk (231120301), Loai Qusay Albalawi (231120297)
 
-*Revised proposal for ZZ to approve: scope, split, main risk and fallback, matching the work split of 3 December 2026. A PDF copy is `docs/member4/PROPOSAL.pdf`.*
+*Revised proposal, approved by ZZ on 6 December 2026: scope, split, main risk and fallback, matching the work split of 3 December 2026. A PDF copy is `docs/member4/PROPOSAL.pdf`.*
 
 ## 1. Overview
 
