@@ -27,6 +27,8 @@ PHOTOJOURNAL = "https://photojournal.jpl.nasa.gov/catalog/"
 VTAD = "NASA Visualization Technology Applications and Development (VTAD), science.nasa.gov/3d-resources"
 EQUIRECT = "equirectangular, north up, left edge taken as 180 W"
 DERIVED = "derived by derive_maps.py"
+SUN_MODEL_PAGE = "https://science.nasa.gov/learn/heat/resource/sun-3d-model"
+SUN_MODEL_FILE = "Sun_1_1391000.glb"
 
 TEXTURES = {
     "Earth": Texture("earth_bmng_200405.jpg",
@@ -93,6 +95,11 @@ SHAPES = {
 
 TEXTURES = {name: entry._replace(note=entry.note + "; " + FETCHED) for name, entry in TEXTURES.items()}
 SHAPES = {name: entry._replace(note=entry.note + "; " + FETCHED) for name, entry in SHAPES.items()}
+TEXTURES["Sun"] = Texture("sun_vtad.jpg", SUN_MODEL_PAGE, VTAD + ", Sun 3D Model, " + SUN_MODEL_FILE + " (a sphere of "
+                          "3072 triangles with a 2048x1536 emissive map laid out as a cube cross)", DERIVED + ": the "
+                          "model's map unwrapped onto a 2048x1024 equirectangular map through the model's own "
+                          "triangles, no other change; " + EQUIRECT + "; north is the model's up axis and, as the Sun "
+                          "has no fixed surface, longitude 0 is the model's own x axis; file downloaded 2026-12-06")
 
 SKY = Texture("starmap_2020_4k.jpg", "https://svs.gsfc.nasa.gov/4851",
               "NASA/Goddard Space Flight Center Scientific Visualization Studio, Deep Star Maps 2020 by Ernie "

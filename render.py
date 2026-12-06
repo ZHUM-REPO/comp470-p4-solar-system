@@ -6,21 +6,21 @@ import numpy as np
 
 import assets
 from assets import EARTH_CORE_RADIUS_KM, SHELL_BODY, shadow_bands, shape_path, texture_path
-from common import Flat, Orbit, perspective, scale, setu, translate
+from common import Orbit, perspective, scale, setu, translate
 from shading import Textured, load_glb, load_image, load_stl, mean_reflectance, ring_mesh, textured_sphere
 from sky import Sky
+from trails import LineRenderer
 
 log = logging.getLogger(__name__)
 
 FOV = 50.0
 DEPTH_BITS = 24
-DOT_LIMIT_PX = 2.0
 STRIPES = 8
 STRIPE_SHADE = 0.82
 SHELL_COLOR = (1.0, 0.0, 1.0)
 NIGHT = 0.0
-ZOOM_STEP = 0.8
-ZOOM_EASE_S = 0.12
+ZOOM_STEP = 0.5
+ZOOM_EASE_S = 0.1
 ZOOM_SNAP = 1e-4
 MAX_DISTANCE = 1.0e11
 NEAR_FRACTION = 0.5
@@ -33,12 +33,87 @@ SPHERE_LON = 128
 RING_SEGMENTS = 360
 RING_BOOSTS = (1.0, 100.0, 10000.0)
 DISPLAY_GAMMA = 2.2
-DOT_SIZES = {"star": 7.0, "planet": 5.0, "moon": 3.0, "asteroid": 3.0}
-DOT_ORDER = ("moon", "asteroid", "planet", "star")
+ICON_PX = {"star": 14.0, "planet": 11.0, "asteroid": 8.0, "moon": 7.0}
+ICON_ORDER = ("moon", "asteroid", "planet", "star")
+ICON_RIM_PX = 1.5
+ICON_RIM_MIX = 0.65
+ICON_RIM_COLOR = (0.95, 0.95, 0.95)
+SELECTED_RIM_COLOR = (1.0, 1.0, 0.6)
+GLOW_MIN_PX = 56.0
+GLOW_DISC_FACTOR = 2.5
+GLOW_COLOR = (1.0, 0.86, 0.6)
+GLOW_STRENGTH = 1.0
 SIZED_VIEW_RADII = 4.0
 UNSIZED_VIEW_FRACTION = 0.02
 UNSIZED_VIEW_MIN_KM = 1000.0
 STATS_EVERY = 300
+
+ICON_VERTEX_SHADER = """
+#version 330
+uniform mat4 u_mvp;
+in vec3 in_pos;
+in vec3 in_fill;
+in vec3 in_rim;
+in float in_size;
+out vec3 v_fill;
+out vec3 v_rim;
+out float v_size;
+void main() {
+    gl_Position = u_mvp * vec4(in_pos, 1.0);
+    gl_PointSize = in_size;
+    v_fill = in_fill;
+    v_rim = in_rim;
+    v_size = in_size;
+}
+"""
+
+ICON_FRAGMENT_SHADER = """
+#version 330
+uniform float u_rim_px;
+in vec3 v_fill;
+in vec3 v_rim;
+in float v_size;
+out vec4 f_col;
+void main() {
+    float radius = 0.5 * v_size;
+    float r = length(gl_PointCoord - vec2(0.5)) * v_size;
+    float alpha = clamp(radius - r, 0.0, 1.0);
+    if (alpha <= 0.0) {
+        discard;
+    }
+    float rim = clamp(r - (radius - u_rim_px) + 0.5, 0.0, 1.0);
+    f_col = vec4(mix(v_fill, v_rim, rim), alpha);
+}
+"""
+
+GLOW_VERTEX_SHADER = """
+#version 330
+uniform vec2 u_center;
+uniform vec2 u_radius;
+out vec2 v_q;
+void main() {
+    vec2 corner = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1)) * 2.0 - 1.0;
+    v_q = corner;
+    gl_Position = vec4(u_center + corner * u_radius, 0.0, 1.0);
+}
+"""
+
+GLOW_FRAGMENT_SHADER = """
+#version 330
+uniform vec3 u_color;
+uniform float u_strength;
+in vec2 v_q;
+out vec4 f_col;
+void main() {
+    float q = length(v_q);
+    if (q >= 1.0) {
+        discard;
+    }
+    float fall = 1.0 - q;
+    float glow = u_strength * fall * fall * (0.35 + 0.65 * exp(-8.0 * q * q));
+    f_col = vec4(u_color * glow, 1.0);
+}
+"""
 
 
 def depth_step(distance, near, bits=DEPTH_BITS):
@@ -131,7 +206,10 @@ class Renderer:
     def __init__(self, ctx):
         self.ctx = ctx
         self.textured = Textured(ctx)
-        self.flat = Flat(ctx)
+        self.icon_prog = ctx.program(vertex_shader=ICON_VERTEX_SHADER, fragment_shader=ICON_FRAGMENT_SHADER)
+        self.glow_prog = ctx.program(vertex_shader=GLOW_VERTEX_SHADER, fragment_shader=GLOW_FRAGMENT_SHADER)
+        self.glow_vao = ctx.vertex_array(self.glow_prog, [])
+        self.lines = LineRenderer(ctx)
         self.sphere = self.textured.mesh(textured_sphere(SPHERE_LAT, SPHERE_LON))
         light_half, dark_half = striped_sphere()
         self.halves = (self.textured.mesh(light_half), self.textured.mesh(dark_half))
@@ -140,9 +218,15 @@ class Renderer:
         self.meshes = {}
         self.ring_meshes = {}
         self.failed = set()
-        self.dot_vbo = None
-        self.dot_vao = None
-        self.dot_capacity = 0
+        self.icon_vbo = None
+        self.icon_vao = None
+        self.icon_capacity = 0
+        self.ui_scale = 1.0
+        self.icon_mask = None
+        self.visible = np.zeros(0, dtype=bool)
+        self.orbit_lines = None
+        self.glow_px = 0.0
+        self.extras_failed = set()
         self.gamma = True
         self.falloff = True
         self.ring_boost_index = 0
@@ -156,7 +240,8 @@ class Renderer:
         self.exposure_distance = 1.0
         self.spheres_drawn = 0
         self.sky = self.start_sky()
-        self.dots_drawn = 0
+        self.icons_drawn = 0
+        self.lines_drawn = 0
         self.frames = 0
         log.info("renderer ready: sphere of %d triangles, depth step for a %d-bit buffer, far plane fixed at %g km",
                  self.sphere.triangles, DEPTH_BITS, FAR_KM)
@@ -213,7 +298,8 @@ class Renderer:
         self.draw_sky(view, aspect, height)
         self.demo_ready = False
         if not bodies:
-            self.spheres_drawn = self.dots_drawn = 0
+            self.spheres_drawn = self.icons_drawn = self.lines_drawn = 0
+            self.visible = np.zeros(0, dtype=bool)
             self.proj = perspective(FOV, aspect, self.near, self.far)
             return
         rel = np.array([body.world for body in bodies]) - origin
@@ -221,19 +307,40 @@ class Renderer:
         has_size = radii > 0.0
         distance = np.linalg.norm(rel - eye, axis=1)
         inside = has_size & (distance <= radii)
-        is_sphere = has_size & ~inside & (radii / distance * px_per_radian >= DOT_LIMIT_PX)
-        is_dot = ~inside & ~is_sphere & ~self.hidden_behind(rel, distance, is_sphere, radii, eye)
+        apparent = radii / np.maximum(distance, 1e-300) * px_per_radian
+        icon_radius = np.array([0.5 * ICON_PX.get(body.kind, ICON_PX["moon"]) for body in bodies]) * self.ui_scale
+        is_sphere = has_size & ~inside & (apparent >= icon_radius)
+        hidden = self.hidden_behind(rel, distance, is_sphere, radii, eye)
+        is_icon = ~inside & ~is_sphere & ~hidden & self.icon_allowed(len(bodies))
+        self.visible = (is_sphere | is_icon) & ~hidden
         spheres = [(float(distance[i]), bodies[i], rel[i]) for i in np.flatnonzero(is_sphere)]
-        dots = np.flatnonzero(is_dot)
+        icons = np.flatnonzero(is_icon)
         self.set_planes(camera, spheres, distance, radii, inside, eye, aspect)
+        self.draw_glow(scene, origin, eye, view, size, px_per_radian)
         self.draw_spheres(scene, camera, spheres, view, t)
-        self.draw_dots([bodies[i] for i in dots], rel[dots], distance[dots], view, aspect)
-        self.ctx.disable(moderngl.CULL_FACE | moderngl.BLEND)
-        self.spheres_drawn, self.dots_drawn = len(spheres), len(dots)
+        self.draw_orbit_lines(origin, eye, view)
+        self.draw_icons([bodies[i] for i in icons], rel[icons], distance[icons], view, aspect, camera.body)
+        self.ctx.disable(moderngl.CULL_FACE | moderngl.BLEND | moderngl.PROGRAM_POINT_SIZE)
+        self.spheres_drawn, self.icons_drawn = len(spheres), len(icons)
         self.frames += 1
         if self.frames % STATS_EVERY == 0:
-            log.debug("frame %d: %d spheres, %d dots, near %.6g km, far %.6g km", self.frames, len(spheres),
-                      len(dots), self.near, self.far)
+            log.debug("frame %d: %d spheres, %d icons, %d orbit segments, glow %.0f px, near %.6g km, far %.6g km",
+                      self.frames, len(spheres), len(icons), self.lines_drawn // 2, self.glow_px, self.near,
+                      self.far)
+
+    def icon_allowed(self, count):
+        mask = self.icon_mask
+        if mask is None:
+            return np.ones(count, dtype=bool)
+        mask = np.asarray(mask, dtype=bool)
+        if mask.shape != (count,):
+            if "icon mask" not in self.extras_failed:
+                self.extras_failed.add("icon mask")
+                log.error("icon mask has %d entries for %d bodies; every body gets an icon until they match",
+                          mask.size, count)
+            return np.ones(count, dtype=bool)
+        self.extras_failed.discard("icon mask")
+        return mask
 
     def start_sky(self):
         path = assets.TEXTURE_DIR / assets.SKY.file
@@ -403,31 +510,89 @@ class Renderer:
         log.info("%s: shape model %s loaded, %d triangles, scaled to a %.6g km equivalent radius", body.name,
                  path.name, len(faces), body.radius_eq)
 
-    def draw_dots(self, bodies, rel, distance, view, aspect):
+    def draw_icons(self, bodies, rel, distance, view, aspect, focus):
         if len(bodies) == 0:
             return
         mvp = perspective(FOV, aspect, max(0.5 * float(distance.min()), 1e-6), 2.0 * float(distance.max())) @ view
-        groups = {}
-        for index, body in enumerate(bodies):
-            groups.setdefault((DOT_ORDER.index(body.kind), body.dot_color), []).append(index)
-        self.ensure_dot_capacity(len(bodies))
-        self.ctx.disable(moderngl.DEPTH_TEST | moderngl.BLEND)
-        for (rank, color), members in sorted(groups.items(), key=lambda group: group[0][0]):
-            self.dot_vbo.write(np.ascontiguousarray(rel[members], dtype="f4").tobytes())
-            setu(self.flat.prog, mvp=mvp, color=tuple(color) + (1.0,))
-            self.ctx.point_size = DOT_SIZES[DOT_ORDER[rank]]
-            self.dot_vao.render(moderngl.POINTS, vertices=len(members))
+        rank = np.array([ICON_ORDER.index(body.kind) if body.kind in ICON_ORDER else 0 for body in bodies])
+        selected = np.array([body is focus for body in bodies])
+        order = np.lexsort((selected, rank))
+        fill = np.array([body.dot_color for body in bodies], dtype=float)
+        rim = (1.0 - ICON_RIM_MIX) * fill + ICON_RIM_MIX * np.asarray(ICON_RIM_COLOR)
+        rim[selected] = SELECTED_RIM_COLOR
+        size = np.array([ICON_PX.get(body.kind, ICON_PX["moon"]) for body in bodies]) * self.ui_scale
+        rows = np.hstack([rel, fill, rim, size[:, None]])[order].astype("f4")
+        self.ensure_icon_capacity(len(bodies))
+        self.icon_vbo.write(rows.tobytes())
+        setu(self.icon_prog, u_mvp=mvp, u_rim_px=ICON_RIM_PX * self.ui_scale)
+        self.ctx.disable(moderngl.DEPTH_TEST)
+        self.ctx.enable(moderngl.BLEND | moderngl.PROGRAM_POINT_SIZE)
+        self.ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
+        self.icon_vao.render(moderngl.POINTS, vertices=len(bodies))
+        self.ctx.disable(moderngl.BLEND | moderngl.PROGRAM_POINT_SIZE)
 
-    def ensure_dot_capacity(self, count):
-        if count <= self.dot_capacity:
+    def ensure_icon_capacity(self, count):
+        if count <= self.icon_capacity:
             return
-        if self.dot_vao is not None:
-            self.dot_vao.release()
-            self.dot_vbo.release()
-        self.dot_capacity = max(count, 2 * self.dot_capacity, 64)
-        self.dot_vbo = self.ctx.buffer(reserve=12 * self.dot_capacity, dynamic=True)
-        self.dot_vao = self.ctx.vertex_array(self.flat.prog, [(self.dot_vbo, "3f", "in_pos")])
-        log.debug("dot buffer resized to %d points", self.dot_capacity)
+        if self.icon_vao is not None:
+            self.icon_vao.release()
+            self.icon_vbo.release()
+        self.icon_capacity = max(count, 2 * self.icon_capacity, 64)
+        self.icon_vbo = self.ctx.buffer(reserve=40 * self.icon_capacity, dynamic=True)
+        self.icon_vao = self.ctx.vertex_array(self.icon_prog, [(self.icon_vbo, "3f 3f 3f 1f", "in_pos", "in_fill",
+                                                                "in_rim", "in_size")])
+        log.debug("icon buffer resized to %d points", self.icon_capacity)
+
+    def draw_glow(self, scene, origin, eye, view, size, px_per_radian):
+        self.glow_px = 0.0
+        stars = scene.stars()
+        if not stars or "glow" in self.extras_failed:
+            return
+        star = stars[0]
+        width, height = size
+        local = np.asarray(star.world - origin, dtype=float)
+        distance = float(np.linalg.norm(local - eye))
+        radius = star.radius_eq if star.has_size else 0.0
+        if distance <= radius:
+            return
+        clip = self.proj @ np.asarray(view, dtype=float) @ np.append(local, 1.0)
+        if clip[3] <= 0.0:
+            return
+        disc_px = radius / math.sqrt(distance * distance - radius * radius) * px_per_radian
+        glow_px = max(GLOW_MIN_PX * self.ui_scale, GLOW_DISC_FACTOR * disc_px)
+        if disc_px > max(width, height):
+            return
+        try:
+            setu(self.glow_prog, u_center=(float(clip[0] / clip[3]), float(clip[1] / clip[3])),
+                 u_radius=(2.0 * glow_px / width, 2.0 * glow_px / height), u_color=GLOW_COLOR,
+                 u_strength=GLOW_STRENGTH)
+            self.ctx.disable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
+            self.ctx.enable(moderngl.BLEND)
+            self.ctx.blend_func = moderngl.ONE, moderngl.ONE
+            self.glow_vao.render(moderngl.TRIANGLE_STRIP, vertices=4)
+            self.ctx.disable(moderngl.BLEND)
+            self.glow_px = glow_px
+        except Exception:
+            self.extras_failed.add("glow")
+            log.exception("the glow around %s failed to draw; it is off from now on", star.name)
+
+    def draw_orbit_lines(self, origin, eye, view):
+        self.lines_drawn = 0
+        if self.orbit_lines is None or "orbits" in self.extras_failed:
+            return
+        verts, cols = self.orbit_lines
+        if len(verts) == 0:
+            return
+        try:
+            rotation = np.array(view, dtype=float)
+            rotation[:3, 3] = 0.0
+            rel = (np.asarray(verts, dtype=float) - origin) - eye
+            self.lines.draw(self.proj @ rotation, rel, cols, "lines", depth_test=True)
+            self.ctx.disable(moderngl.DEPTH_TEST)
+            self.lines_drawn = len(verts)
+        except Exception:
+            self.extras_failed.add("orbits")
+            log.exception("orbit rings failed to draw; they are off from now on")
 
     def demo_text(self, camera):
         if not self.demo_ready:

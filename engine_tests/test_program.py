@@ -34,6 +34,8 @@ KEY_LABELS = {
     glfw.KEY_G: "G",
     glfw.KEY_L: "L",
     glfw.KEY_O: "O",
+    glfw.KEY_P: "P",
+    glfw.KEY_S: "S",
     glfw.KEY_Z: "Z",
     glfw.KEY_LEFT_BRACKET: "[",
     glfw.KEY_RIGHT_BRACKET: "]",
@@ -260,7 +262,7 @@ class KeyTests(ProgramCase):
 
     def test_unused_keys_are_ignored(self):
         self.assertFalse(self.press(glfw.KEY_N))
-        self.assertFalse(self.press(glfw.KEY_P))
+        self.assertFalse(self.press(glfw.KEY_J))
         self.assertFalse(self.press(glfw.KEY_F5))
 
     def test_tab_moves_the_camera_to_the_next_body(self):
@@ -298,6 +300,127 @@ class KeyTests(ProgramCase):
             box.select(start, "test")
             explorer.sync_focus()
 
+
+
+class ViewTests(ProgramCase):
+    def select(self, name):
+        box = self.explorer.sandbox
+        box.select(box.index_of[name], "test")
+        self.explorer.sync_focus()
+
+    def small_moons_of(self, planet):
+        return [i for i, body in enumerate(self.explorer.scene.bodies)
+                if body.parent is not None and body.parent.name == planet and not body.has_size]
+
+    def test_icons_and_rings_cover_planets_asteroids_and_the_selected_system(self):
+        box = self.explorer.sandbox
+        start = box.selected
+        try:
+            self.select("Jupiter")
+            icons, rings = self.explorer.view_masks()
+            shown = {box.names[j] for j in np.flatnonzero(icons)}
+            self.assertTrue({"Sun", "Jupiter", "Io", "Callisto", "Saturn", "Ceres", "Bennu"} <= shown)
+            self.assertNotIn("Titan", shown)
+            ringed = {box.names[j] for j in np.flatnonzero(rings)}
+            self.assertTrue({"Jupiter", "Io", "Earth", "Ceres"} <= ringed)
+            self.assertNotIn("Sun", ringed)
+            small = self.small_moons_of("Jupiter")
+            self.assertGreater(len(small), 50)
+            self.assertFalse(icons[small].any() or rings[small].any())
+            self.select(box.names[small[0]])
+            icons, rings = self.explorer.view_masks()
+            self.assertTrue(icons[small[0]] and rings[small[0]])
+            self.assertTrue(icons[box.index_of["Jupiter"]] and icons[box.index_of["Io"]])
+            self.assertFalse(icons[small[1:]].any())
+        finally:
+            box.select(start, "test")
+            self.explorer.sync_focus()
+
+    def test_s_shows_and_hides_the_small_moons(self):
+        box = self.explorer.sandbox
+        start = box.selected
+        try:
+            self.select("Saturn")
+            small = self.small_moons_of("Saturn")
+            self.assertTrue(self.press(glfw.KEY_S))
+            self.assertTrue(self.explorer.view_masks()[0][small].all())
+            self.assertIn("small moons with no measured size shown", box.message)
+            self.press(glfw.KEY_S)
+            self.assertFalse(self.explorer.view_masks()[0][small].any())
+            self.assertIn("still simulated", box.message)
+        finally:
+            box.select(start, "test")
+            self.explorer.sync_focus()
+
+    def test_p_turns_the_orbit_rings_off_and_on(self):
+        renderer = self.explorer.renderer
+        self.frames(1)
+        self.assertGreater(renderer.lines_drawn, 0)
+        self.assertTrue(self.press(glfw.KEY_P))
+        try:
+            self.frames(1)
+            self.assertEqual(renderer.lines_drawn, 0)
+            self.assertIsNone(renderer.orbit_lines)
+            self.assertEqual(self.explorer.sandbox.message, "orbit rings off")
+        finally:
+            self.press(glfw.KEY_P)
+        self.frames(1)
+        self.assertGreater(renderer.lines_drawn, 0)
+
+    def test_labels_belong_to_drawn_bodies_and_never_overlap(self):
+        box = self.explorer.sandbox
+        start = box.selected
+        try:
+            for name in ("Sun", "Jupiter", "Earth"):
+                self.select(name)
+                self.explorer.camera.look_from(6.0e7 if name != "Sun" else 4.0 * sandbox.AU_KM, pitch=0.5)
+                self.frames(2)
+                visible = self.explorer.renderer.visible
+                labels = box.labels(sandbox.camera_from_view(box.view), sandbox.relative_vp(box.view, box.proj))
+                self.assertGreater(len(labels), 2, name)
+                boxes = []
+                for x, y, text, _ in labels:
+                    self.assertTrue(visible[box.index_of[text.replace("\u25b8 ", "")]], text)
+                    w, h = box.label_size(text)
+                    boxes.append((x - 2.0, y, x - 2.0 + w, y + h))
+                for k, a in enumerate(boxes):
+                    for b in boxes[k + 1:]:
+                        self.assertFalse(a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3], (a, b))
+                self.assertIn("\u25b8 " + name, [text for _, _, text, _ in labels])
+        finally:
+            box.select(start, "test")
+            self.explorer.sync_focus()
+            self.explorer.camera.look_from(main.START_DISTANCE_AU * sandbox.AU_KM, yaw=main.START_YAW_RAD,
+                                           pitch=main.START_PITCH_RAD)
+
+    def test_a_click_cannot_select_a_hidden_small_moon(self):
+        box = self.explorer.sandbox
+        start = box.selected
+        try:
+            self.select("Jupiter")
+            self.explorer.camera.look_from(6.0e7, pitch=0.5)
+            self.frames(2)
+            xy, front = sandbox.project(box.world - sandbox.camera_from_view(box.view),
+                                        sandbox.relative_vp(box.view, box.proj), *box.fb_size)
+            small = self.small_moons_of("Jupiter")
+            on_screen = [j for j in small if front[j] and 20 < xy[j, 0] < WIDTH - 20 and 80 < xy[j, 1] < HEIGHT - 80]
+            others = np.flatnonzero(self.explorer.renderer.visible)
+            lonely = [j for j in on_screen
+                      if np.hypot(*(xy[others] - xy[j]).T).min() > 2.0 * sandbox.PICK_RADIUS_PX]
+            self.assertTrue(lonely)
+            target = lonely[0]
+            self.assertIsNone(box.pick(tuple(xy[target])))
+            self.press(glfw.KEY_S)
+            try:
+                self.frames(1)
+                self.assertEqual(box.pick(tuple(xy[target])), target)
+            finally:
+                self.press(glfw.KEY_S)
+        finally:
+            box.select(start, "test")
+            self.explorer.sync_focus()
+            self.explorer.camera.look_from(main.START_DISTANCE_AU * sandbox.AU_KM, yaw=main.START_YAW_RAD,
+                                           pitch=main.START_PITCH_RAD)
 
 class UITests(ProgramCase):
     def setUp(self):

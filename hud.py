@@ -95,7 +95,7 @@ def fmt_length(km, au_km):
 
 def fmt_radius(eq_km, polar_km):
     if eq_km is None:
-        return "size not measured (drawn as a dot)"
+        return "size not measured (drawn as an icon)"
     if polar_km is None or abs(polar_km - eq_km) < 1e-9:
         return f"{eq_km:,.1f} km radius"
     return f"{eq_km:,.1f} km equatorial, {polar_km:,.1f} km polar"

@@ -282,6 +282,10 @@ def load_glb(path):
 
 def glb_image(doc, binary, material):
     texture = material.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+    slot = "base colour"
+    if texture is None:
+        texture = material.get("emissiveTexture")
+        slot = "emissive"
     if texture is None:
         return None
     source = doc["textures"][texture["index"]]["source"]
@@ -291,6 +295,7 @@ def glb_image(doc, binary, material):
     view = doc["bufferViews"][picture["bufferView"]]
     start = view.get("byteOffset", 0)
     image = Image.open(io.BytesIO(binary[start:start + view["byteLength"]])).convert("RGB")
+    log.info("GLB image %s: the %s texture, %dx%d", picture.get("name", source), slot, image.width, image.height)
     if image.width > MAX_TEXTURE_WIDTH:
         image = image.resize((MAX_TEXTURE_WIDTH, max(1, round(image.height * MAX_TEXTURE_WIDTH / image.width))),
                              Image.LANCZOS)

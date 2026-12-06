@@ -10,6 +10,9 @@ from PIL import Image
 from engine_tests import support
 
 import assets
+import kepler
+import orbits
+import render
 import sky
 from render import DEPTH_BITS, FAR_KM, FOV, ZOOM_STEP, FocusCamera, Renderer, depth_step
 from scene import ECLIPTIC_OBLIQUITY_DEG, Body, Scene
@@ -122,12 +125,19 @@ class LookTests(RenderCase):
         self.assertAlmostEqual(correct.max(), 255 * (0.5 * irradiance) ** (1 / 2.2), delta=4)
         self.assertAlmostEqual(naive.max(), 255 * 0.5 ** (1 / 2.2) * irradiance, delta=4)
 
-    def test_star_is_drawn_unlit_and_white(self):
+    def test_star_is_drawn_unlit_with_the_nasa_model_map(self):
         scene = support.small_scene({"Sun", "Earth"})
         camera = FocusCamera()
         camera.focus(scene.get("Sun"), 3.0)
         pixels = self.frame(scene, camera)
-        self.assertEqual(tuple(pixels[HEIGHT // 2, WIDTH // 2]), (255, 255, 255))
+        self.assertIn("Sun", self.renderer.textures)
+        disc = pixels[HEIGHT // 2 - 40:HEIGHT // 2 + 40, WIDTH // 2 - 40:WIDTH // 2 + 40].reshape(-1, 3).mean(axis=0)
+        sun_map = np.asarray(Image.open(assets.texture_path("Sun")).convert("RGB"), dtype=float)
+        np.testing.assert_allclose(disc, sun_map.reshape(-1, 3).mean(axis=0), atol=25)
+        self.assertTrue(disc[0] > disc[1] > disc[2])
+        left = pixels[HEIGHT // 2 - 30:HEIGHT // 2 + 30, WIDTH // 2 - 60:WIDTH // 2 - 20].mean()
+        right = pixels[HEIGHT // 2 - 30:HEIGHT // 2 + 30, WIDTH // 2 + 20:WIDTH // 2 + 60].mean()
+        self.assertLess(abs(left - right), 0.15 * max(left, right))
 
     def test_asteroid_shape_model_loads(self):
         scene = support.small_scene({"Sun", "Bennu"})
@@ -160,7 +170,7 @@ class LookTests(RenderCase):
         self.assertEqual(len(caught.records), 1)
         self.assertGreater(support.lit(pixels, 3).sum(), 10000)
 
-    def test_dots_take_the_table_colours_and_planets_cover_their_moons(self):
+    def test_icons_take_the_table_colours_and_planets_cover_their_moons(self):
         records, positions = support.load_records()
         scene = Scene.from_records(records, positions)
         camera = FocusCamera(yaw=0.3, pitch=1.2)
@@ -168,7 +178,7 @@ class LookTests(RenderCase):
         camera.orbit.dist = 8.0e9
         pixels = self.frame(scene, camera)
         self.assertEqual(self.renderer.spheres_drawn, 0)
-        self.assertGreater(self.renderer.dots_drawn, 400)
+        self.assertGreater(self.renderer.icons_drawn, 400)
         view = camera.view()
         for name in ("Uranus", "Neptune", "Saturn"):
             body = scene.get(name)
@@ -400,6 +410,196 @@ class DepthTests(RenderCase):
         self.canvas.use()
         self.renderer.draw(Scene(), camera, 0.0, support.SIZE)
         self.assertEqual(int(self.canvas.pixels().max()), 0)
+
+
+
+def screen_xy(renderer, camera, body):
+    clip = renderer.proj @ camera.view() @ np.append(body.world - camera.origin(), 1.0)
+    return (clip[0] / clip[3] + 1.0) * 0.5 * WIDTH, (1.0 - clip[1] / clip[3]) * 0.5 * HEIGHT
+
+
+class IconTests(RenderCase):
+    def neptune_far_away(self, ui_scale=1.0, mask=None):
+        scene = support.small_scene({"Sun", "Neptune"})
+        camera = FocusCamera(yaw=0.3, pitch=1.2)
+        camera.focus(scene.get("Sun"))
+        camera.orbit.dist = 8.0e9
+        self.renderer.ui_scale = ui_scale
+        self.renderer.icon_mask = mask
+        try:
+            pixels = self.frame(scene, camera)
+        finally:
+            self.renderer.ui_scale = 1.0
+            self.renderer.icon_mask = None
+        x, y = screen_xy(self.renderer, camera, scene.get("Neptune"))
+        return scene, pixels, x, y
+
+    def footprint(self, pixels, x, y, reach=16):
+        yy, xx = np.mgrid[:HEIGHT, :WIDTH]
+        near = np.hypot(xx - x, yy - y) <= reach
+        return near & support.lit(pixels, 30), np.hypot(xx - x, yy - y)
+
+    def test_icons_are_round_with_a_light_rim(self):
+        scene, pixels, x, y = self.neptune_far_away()
+        shown, r = self.footprint(pixels, x, y)
+        radius = 0.5 * render.ICON_PX["planet"]
+        self.assertTrue(0.7 < shown.sum() / (np.pi * radius ** 2) < 1.4, shown.sum())
+        self.assertEqual(int((shown & (r > radius + 1.0)).sum()), 0)
+        fill = np.round(np.array(scene.get("Neptune").dot_color) * 255.0)
+        np.testing.assert_allclose(pixels[int(round(y)), int(round(x))], fill, atol=2)
+        rim = pixels[shown & (r > radius - 1.5) & (r < radius - 0.5)].sum(axis=-1)
+        self.assertGreater(rim.mean(), fill.sum() + 60)
+
+    def test_icons_grow_with_the_screen_scale(self):
+        _, small, x, y = self.neptune_far_away(1.0)
+        _, large, x2, y2 = self.neptune_far_away(2.0)
+        ratio = self.footprint(large, x2, y2, 30)[0].sum() / self.footprint(small, x, y)[0].sum()
+        self.assertTrue(3.0 < ratio < 5.0, ratio)
+
+    def test_masked_bodies_get_no_icon_and_are_not_visible(self):
+        scene, pixels, x, y = self.neptune_far_away(mask=[True, False])
+        self.assertEqual(int(self.footprint(pixels, x, y, 8)[0].sum()), 0)
+        self.assertEqual(list(self.renderer.visible), [True, False])
+        self.assertEqual(self.renderer.icons_drawn, 1)
+        with self.assertLogs("render", level="ERROR"):
+            self.neptune_far_away(mask=[True])
+        self.assertEqual(self.renderer.icons_drawn, 2)
+
+    def test_a_sphere_turns_into_its_icon_at_icon_size(self):
+        scene = support.small_scene({"Sun", "Earth"})
+        earth = scene.get("Earth")
+        px_per_radian = 0.5 * HEIGHT / math.tan(math.radians(FOV) / 2.0)
+        radius_px = 0.5 * render.ICON_PX["planet"]
+        camera = FocusCamera()
+        camera.focus(earth)
+        drawn = []
+        for pixels_wanted in (radius_px * 1.2, radius_px * 0.8):
+            camera.orbit.dist = earth.radius_eq * px_per_radian / pixels_wanted
+            self.frame(scene, camera)
+            drawn.append((self.renderer.spheres_drawn, self.renderer.icons_drawn))
+        self.assertEqual(drawn, [(1, 1), (0, 2)])
+
+    def test_a_moon_behind_its_planet_is_not_visible(self):
+        scene = Scene()
+        sun = scene.add(Body("Sun", "star", 1.0))
+        planet = scene.add(Body("Planet", "planet", 6000.0, albedo=0.5), sun, (1.0e8, 0.0, 0.0))
+        camera = FocusCamera(yaw=0.4, pitch=0.3)
+        camera.focus(planet)
+        camera.orbit.dist = 3.0e4
+        behind = -camera.eye() / np.linalg.norm(camera.eye()) * 5.0e4
+        moon = scene.add(Body("Moon", "moon", 100.0, albedo=0.5), planet, tuple(behind))
+        self.frame(scene, camera)
+        self.assertEqual(list(self.renderer.visible), [True, True, False])
+        moon.local = np.cross(camera.eye(), [0.0, 1.0, 0.0]) * 3.0
+        self.frame(scene, camera)
+        self.assertTrue(self.renderer.visible[2])
+
+
+class GlowTests(RenderCase):
+    def test_the_sun_glows_from_far_away(self):
+        scene = support.small_scene({"Sun"})
+        camera = FocusCamera()
+        camera.focus(scene.get("Sun"))
+        camera.orbit.dist = 1.2e10
+        pixels = self.frame(scene, camera)
+        self.assertEqual(self.renderer.glow_px, render.GLOW_MIN_PX)
+        yy, xx = np.mgrid[:HEIGHT, :WIDTH]
+        r = np.hypot(xx - WIDTH / 2.0, yy - HEIGHT / 2.0)
+        halo = support.lit(pixels, 30)[(r > 12) & (r < 22)]
+        self.assertGreater(halo.mean(), 0.9)
+        self.assertEqual(int(pixels[r > render.GLOW_MIN_PX + 2].max()), 0)
+        self.assertGreater(pixels[(r > 8) & (r < 12)][:, 0].mean(), pixels[(r > 8) & (r < 12)][:, 2].mean())
+
+    def test_the_glow_widens_with_the_disc_and_stops_inside_the_sun(self):
+        scene = support.small_scene({"Sun"})
+        camera = FocusCamera()
+        camera.focus(scene.get("Sun"), 4.0)
+        self.frame(scene, camera)
+        disc = support.disc_radius_px(4.0)
+        self.assertAlmostEqual(self.renderer.glow_px, render.GLOW_DISC_FACTOR * disc, delta=1.0)
+        camera.orbit.dist = 0.5 * scene.get("Sun").radius_eq
+        self.frame(scene, camera)
+        self.assertEqual(self.renderer.glow_px, 0.0)
+
+
+class OrbitTests(unittest.TestCase):
+    MU = 1.32712440041e11
+
+    def test_ring_starts_at_the_body_closes_and_follows_where_it_will_be(self):
+        r = np.array([1.496e8, 0.0, 0.0])
+        v = np.array([0.0, 4.0, -27.0])
+        points, fraction = orbits.bound_rings([r], [v], [self.MU], 128)
+        np.testing.assert_allclose(points[0, 0], r, rtol=1e-9, atol=1e-3)
+        np.testing.assert_allclose(points[0, -1], r, rtol=1e-9, atol=1e-3)
+        self.assertTrue(np.all(np.diff(fraction[0]) > 0.0))
+        self.assertAlmostEqual(fraction[0, 0], 0.0)
+        self.assertAlmostEqual(fraction[0, -1], 1.0)
+        period = 2.0 * np.pi * math.sqrt(kepler.state_to_elements(r, v, self.MU)[0] ** 3 / self.MU)
+        for k in (17, 64, 100):
+            later = kepler.propagate(r, v, self.MU, fraction[0, k] * period)[0][0]
+            np.testing.assert_allclose(points[0, k], later, rtol=1e-7, atol=1.0)
+
+    def test_ring_size_matches_the_orbital_elements(self):
+        r = np.array([2.0e8, 1.0e7, -3.0e7])
+        v = np.array([3.0, 2.0, 24.0])
+        a, e = kepler.state_to_elements(r, v, self.MU)[:2]
+        points, _ = orbits.bound_rings([r], [v], [self.MU], 2048)
+        distance = np.linalg.norm(points[0], axis=1)
+        self.assertAlmostEqual(distance.min() / (a * (1.0 - e)), 1.0, places=5)
+        self.assertAlmostEqual(distance.max() / (a * (1.0 + e)), 1.0, places=5)
+        normal = np.cross(r, v)
+        self.assertLess(np.abs(points[0] @ normal).max() / (np.linalg.norm(normal) * distance.max()), 1e-12)
+
+    def test_circular_orbit_draws_a_circle(self):
+        r = np.array([0.0, 0.0, 7.0e5])
+        v = np.array([math.sqrt(self.MU / 7.0e5), 0.0, 0.0])
+        points, _ = orbits.bound_rings([r], [v], [self.MU], 64)
+        np.testing.assert_allclose(np.linalg.norm(points[0], axis=1), 7.0e5, rtol=1e-9)
+
+    def test_escape_path_starts_at_the_body_and_heads_out(self):
+        r = np.array([1.5e8, 0.0, 0.0])
+        v = np.array([0.0, 0.0, -1.2 * math.sqrt(2.0 * self.MU / 1.5e8)])
+        points, fraction = orbits.escape_path(r, v, self.MU, 100)
+        np.testing.assert_allclose(points[0], r, rtol=1e-9, atol=1e-3)
+        distance = np.linalg.norm(points, axis=1)
+        self.assertTrue(np.all(np.diff(distance) > 0.0))
+        self.assertLessEqual(distance[-1], orbits.ESCAPE_REACH * 1.5e8 * (1.0 + 1e-9))
+        self.assertGreater((points[1] - points[0]) @ v, 0.0)
+        self.assertIsNone(orbits.escape_path(r, np.array([0.0, 0.0, -10.0]), self.MU))
+
+    def test_rings_sit_around_the_parent_with_their_style(self):
+        rings = orbits.OrbitRings()
+        parent = [-1, 0, 0, 1]
+        local = [[0.0, 0.0, 0.0], [1.496e8, 0.0, 0.0], [2.0e8, 0.0, 0.0], [4.0e5, 0.0, 0.0]]
+        velocity = [[0.0, 0.0, 0.0], [0.0, 0.0, -29.8], [0.0, 0.0, 0.0], [0.0, 0.0, -1.0]]
+        gm = [self.MU, 3.986e5, 0.0, 0.0]
+        world = np.array([[1.0e6, 0.0, 0.0], [1.0e6 + 1.496e8, 0.0, 0.0], [2.01e8, 0.0, 0.0],
+                          [1.0e6 + 1.496e8 + 4.0e5, 0.0, 0.0]])
+        colours = [[1.0, 1.0, 0.0], [0.0, 0.4, 1.0], [0.5, 0.5, 0.5], [0.6, 0.6, 0.6]]
+        kinds = ["star", "planet", "asteroid", "moon"]
+        verts, cols = rings.geometry([True, True, True, True], parent, local, velocity, gm, world, colours, kinds,
+                                     [False, False, False, True], 1, ["Sun", "Earth", "Rock", "Speck"])
+        self.assertEqual(len(verts), 2 * (orbits.SAMPLES + orbits.SMALL_SAMPLES))
+        earth = verts[:2 * orbits.SAMPLES]
+        np.testing.assert_allclose(earth[0], world[1], rtol=1e-12, atol=1e-3)
+        centre = 0.5 * (earth.max(axis=0) + earth.min(axis=0))
+        self.assertLess(np.linalg.norm(centre - world[0]), 0.05 * 1.496e8)
+        self.assertAlmostEqual(cols[0, 3], orbits.SELECTED_ALPHA, places=6)
+        self.assertAlmostEqual(cols[2 * orbits.SAMPLES - 1, 3], orbits.SELECTED_ALPHA * (1.0 - orbits.FADE), places=6)
+        self.assertAlmostEqual(cols[2 * orbits.SAMPLES, 3], orbits.SMALL_MOON_ALPHA, places=6)
+        np.testing.assert_allclose(cols[0, :3], 0.7 * np.array(colours[1]) + 0.3, atol=1e-6)
+        self.assertEqual(rings.summary, (3, 2, 0, 1))
+
+    def test_rings_can_be_turned_off_and_turn_off_after_a_failure(self):
+        rings = orbits.OrbitRings()
+        self.assertFalse(rings.toggle())
+        self.assertIsNone(rings.geometry([True], [-1], [[0.0] * 3], [[0.0] * 3], [1.0], [[0.0] * 3], [[1.0] * 3],
+                                         ["star"], [False], 0))
+        rings.toggle()
+        with self.assertLogs("orbits", level="ERROR"):
+            self.assertIsNone(rings.geometry([True, True], [-1, 0], [[0.0] * 3], [[0.0] * 3], [1.0], [[0.0] * 3],
+                                             [[1.0] * 3], ["star"], [False], 0))
+        self.assertTrue(rings.failed)
 
 
 if __name__ == "__main__":

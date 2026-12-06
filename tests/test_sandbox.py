@@ -200,6 +200,58 @@ class SelectionTests(unittest.TestCase):
         np.testing.assert_allclose(xy[0], [50.0, 50.0])
 
 
+
+class DrawnFilterTests(unittest.TestCase):
+    def view_on_earth(self, distance):
+        sb, _, _ = make()
+        earth = sb.index_of["Earth"]
+        eye = sb.world[earth] + np.array([0.0, 0.6, 0.8]) * distance
+        sb.view = look_at(eye, sb.world[earth], np.array([0.0, 1.0, 0.0]))
+        sb.proj = perspective(45.0, 1.6, 1000.0, 1e10)
+        sb.fb_size, sb.win_size = (1280, 800), (640, 400)
+        sb.select(earth)
+        cam = sandbox.camera_from_view(sb.view)
+        return sb, earth, cam, sandbox.relative_vp(sb.view, sb.proj)
+
+    def texts(self, sb, cam, vp):
+        return [text for _, _, text, _ in sb.labels(cam, vp)]
+
+    def test_labels_and_clicks_skip_bodies_that_are_not_drawn(self):
+        sb, earth, cam, vp = self.view_on_earth(3.6e6)
+        self.assertIn("\u25b8 Earth", self.texts(sb, cam, vp))
+        sb.drawn = np.ones(len(sb.names), dtype=bool)
+        sb.drawn[earth] = False
+        self.assertNotIn("\u25b8 Earth", self.texts(sb, cam, vp))
+        sb.select(sb.index_of["Sun"])
+        sb.on_mouse_button(glfw.MOUSE_BUTTON_LEFT, glfw.PRESS, 0, (320.0, 200.0))
+        self.assertFalse(sb.on_mouse_button(glfw.MOUSE_BUTTON_LEFT, glfw.RELEASE, 0, (321.0, 200.0)))
+        self.assertEqual(sb.names[sb.selected], "Sun")
+        sb.drawn = [True]
+        sb.on_mouse_button(glfw.MOUSE_BUTTON_LEFT, glfw.PRESS, 0, (320.0, 200.0))
+        self.assertTrue(sb.on_mouse_button(glfw.MOUSE_BUTTON_LEFT, glfw.RELEASE, 0, (321.0, 200.0)))
+        self.assertEqual(sb.names[sb.selected], "Earth")
+
+    def test_overlapping_labels_keep_the_selected_body(self):
+        sb, earth, cam, vp = self.view_on_earth(3.6e6)
+        near = self.texts(sb, cam, vp)
+        self.assertIn("Moon", near)
+        sb, earth, cam, vp = self.view_on_earth(3.6e9)
+        far = self.texts(sb, cam, vp)
+        self.assertIn("\u25b8 Earth", far)
+        self.assertNotIn("Moon", far)
+
+    def test_planets_outside_the_selected_system_are_labelled(self):
+        sb, _, _ = make()
+        jupiter = sb.index_of["Jupiter"]
+        eye = sb.world[jupiter] + np.array([0.0, 0.6, 0.8]) * 3.0e7
+        sb.view = look_at(eye, sb.world[jupiter], np.array([0.0, 1.0, 0.0]))
+        sb.proj = perspective(45.0, 1.6, 1000.0, 1e10)
+        sb.fb_size, sb.win_size = (1280, 800), (640, 400)
+        sb.select(sb.index_of["Moon"])
+        self.assertNotIn(jupiter, sb.system_indices(labels=True))
+        cam = sandbox.camera_from_view(sb.view)
+        self.assertIn("Jupiter", self.texts(sb, cam, sandbox.relative_vp(sb.view, sb.proj)))
+
 class MassTests(unittest.TestCase):
     def test_multiply_and_divide_through_physics(self):
         sb, physics, events = make()

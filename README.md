@@ -29,7 +29,7 @@ If `python` is not found, use `python3` on macOS and Linux, or `py` on Windows.
 
 Python 3.10 reached its end of life in October 2026. The project still runs on it, but Python 3.12 to 3.14 is a better choice.
 
-The program opens on the Sun, about 80 AU away, on **1 January 2025, 00:00 TDB**, with time running at real speed (1 s/s). Use the time bar at the top to speed it up, and press **H** for the list of controls. Everything the program does is written to `solar_system.log` (see [Logs](#logs)).
+The program opens on the Sun, about 80 AU away, on **1 January 2025, 00:00 TDB**, with time running at real speed (1 s/s) and the planets' orbit rings showing. Use the time bar at the top to speed it up, and press **H** for the list of controls. Everything the program does is written to `solar_system.log` (see [Logs](#logs)).
 
 To run every check and the program in one go and get one file that says what passed:
 
@@ -45,9 +45,9 @@ The same list is on screen when you press H.
 
 | Key / mouse | What it does |
 |---|---|
-| Left click | Select the nearest body (dot) on screen; a drag of more than 4 pixels does not count as a click |
+| Left click | Select the nearest body on screen (only bodies that are drawn, as a sphere or an icon); a drag of more than 4 pixels does not count as a click |
 | Left drag | Turn the camera around the selected body |
-| Scroll | Zoom in / out, eased over about a fifth of a second (no closer than 1.2 radii) |
+| Scroll | Zoom in / out, ×2 per wheel click, eased so each click is mostly done within a fifth of a second (no closer than 1.2 radii) |
 | Time bar (top) | Click: slower, pause / play, faster, reverse; it shows the date and the speed, e.g. "2 days/s (×172,800)" |
 | Body panel (right) | Click: mass ×10, mass ×0.1, delete; it shows the selected body's numbers. Greyed buttons do not apply to this body, and hovering any button says why |
 | Tab / Shift+Tab | Select the next / previous body |
@@ -66,18 +66,21 @@ The same list is on screen when you press H.
 | G | Lighting: gamma-correct / naive |
 | L | Sunlight: inverse-square fall-off / flat |
 | O | Ring optical depth shown ×1 / ×100 / ×10,000 (makes the faint rings visible) |
+| P | Orbit rings on / off |
+| S | Small moons (the 415 with no measured size): hidden / shown |
 | Z | Depth-precision demo on / off (selects Earth) |
 | `[` / `]` | Demo near plane: halve / double |
 | Esc | Quit |
 
 ## What is on screen
 
-- **Bodies:** a body with a measured size is drawn as a sphere (or its shape model) once its radius covers 2 pixels on screen; smaller ones, and bodies with no measured size, are coloured dots. Dots hidden behind a nearer sphere are not drawn.
+- **Bodies:** a body with a measured size is drawn as a sphere (or its shape model) while its radius on screen is at least half its icon's width. Smaller ones, and bodies with no measured size, are round icons in the body's colour with a light rim (yellow for the selected body): 14 pixels across for the Sun, 11 for planets, 8 for asteroids and 7 for moons, scaled up on screens set to a larger text size, so they stay visible however far you zoom out. The Sun, the planets and the asteroids always have icons; moons get one in the selected body's system (its moons, or its planet and the planet's other moons). The 415 moons with no measured size are tiny and mostly far from their planet, so they are hidden unless one is selected (Tab) or S is pressed; they are still simulated. Icons behind a nearer sphere are not drawn.
+- **Orbit rings:** for every planet and asteroid, and for each moon that has an icon, the orbit the body is on now around its parent, worked out from its position, velocity and the two GMs (the two-body ellipse, the same as the "rails"). The ring starts at the body and fades over one revolution, so the bright part shows where it is heading; the selected body's ring is brightest. A body on an escape path gets an open curve out to six times its present distance. P turns the rings off.
 - **Time bar (top):** slower, pause / play and faster buttons, the simulated date and time (TDB), the speed with its multiplier (minus when time runs backwards, amber when paused), and the reverse button (amber while time runs backwards).
 - **Body panel (right):** the selected body's name, parent, mass, GM, size, rotation period, speed and distance relative to its parent, "N-body" or "on rails", and the pull of every massive body on it in newtons (m/s² for a massless body), with buttons for mass ×10, mass ×0.1 and delete.
 - **Status bar (bottom left):** how many bodies are on rails, the trail and arrow settings, and short messages.
 - **Background:** NASA's star map of the whole sky (see below), turned into the program's ecliptic frame, so the Milky Way and the constellations sit where they are in the real sky.
-- **Arrows and labels:** one arrow per massive body pulling on the selected body, with log-scale lengths; labels name the selected body's system.
+- **Arrows and labels:** one arrow per massive body pulling on the selected body, with log-scale lengths. Labels name the selected body's system and the Sun, every planet and every asteroid, but only bodies that are drawn; a label that would overlap one already placed is left out, the selected body's first.
 - **Window title:** date, speed, selected body, on-rails count, lighting mode, and the near plane with the depth step d²/(near·2²⁴) at the camera's distance d from the selected body's surface. With the depth demo on, the demo readout comes first.
 
 ## How the course core is built
@@ -85,16 +88,17 @@ The same list is on screen when you press H.
 | Core item | Where | How |
 |---|---|---|
 | Hierarchy and orbits | `scene.py`, `physics.py` | Every body stores its position relative to its parent; world = parent's world + local, so only translation is inherited and a planet's spin, tilt and flattening never reach its moons. The physics moves the bodies; `main.py` copies its positions into the scene every frame. |
-| Sun and point light | `render.py`, `shading.py` | The Sun is drawn unlit (emissive). One white point light sits at its centre; every other body uses our own per-fragment Lambert shader (`shading.py`, class `Textured`) with NASA surface maps, and the light falls off with the inverse square of the distance. An exposure set from the selected body's distance to the Sun shows that body as bright as its map or albedo, so nearer bodies look brighter and farther ones darker; key L switches the fall-off off. |
+| Sun and point light | `render.py`, `shading.py` | The Sun is drawn unlit (emissive) with the map from NASA's Sun 3D model and a soft glow around it. One white point light sits at its centre; every other body uses our own per-fragment Lambert shader (`shading.py`, class `Textured`) with NASA surface maps, and the light falls off with the inverse square of the distance. An exposure set from the selected body's distance to the Sun shows that body as bright as its map or albedo, so nearer bodies look brighter and farther ones darker; key L switches the fall-off off. |
 | Gamma toggle (G) | `shading.py` | Gamma-correct: decode each sRGB texel or colour with pow(c, 2.2), light in linear light, encode once with pow(c, 1/2.2). Naive: light the sRGB numbers directly. |
 | Depth-precision demo (Z) | `render.py`, `assets.py` | Inside Earth is a hidden magenta sphere with the radius of Earth's core, 3,485 km (NASA Earth fact sheet), 2,893 km below the surface. `[` and `]` halve and double the near plane; once one depth step grows past the gap, the depth test can no longer separate the two surfaces and the sphere shows through. |
 | True scale | `render.py` | Positions stay in float64 km; each frame they are made relative to the camera before the float32 upload, so nothing jitters 4.5 × 10⁹ km from the Sun. The near plane is set every frame from the nearest surface, and the far plane (10¹² km) lies beyond every trail. |
 
 ## Realistic look
 
-- **Maps:** NASA surface maps for the 8 planets and 20 moons (Blue Marble for Earth, MESSENGER for Mercury, Magellan radar for Venus, LROC for the Moon, Cassini for Jupiter, NASA/JPL maps for the rest). Saturn's and Neptune's maps have their colours matched to NASA spacecraft photos, and Uranus has one colour taken from Voyager 2's view; `derive_maps.py` rebuilds these from the NASA files. Areas no spacecraft has seen stay black, as in NASA's maps.
+- **Maps:** the Sun's map from NASA's Sun 3D model, and NASA surface maps for the 8 planets and 20 moons (Blue Marble for Earth, MESSENGER for Mercury, Magellan radar for Venus, LROC for the Moon, Cassini for Jupiter, NASA/JPL maps for the rest). Saturn's and Neptune's maps have their colours matched to NASA spacecraft photos, Uranus has one colour taken from Voyager 2's view, and the Sun's map is unwrapped from the model's own triangles; `derive_maps.py` rebuilds these from the NASA files. Areas no spacecraft has seen stay black, as in NASA's maps.
 - **Shapes:** NASA shape models of Bennu, Ceres, Itokawa and Vesta, scaled to their measured size; Pallas, Psyche, Ryugu and Didymos are ellipsoids with JPL's measured axes and albedo.
 - **Rings:** the rings of Jupiter, Saturn, Uranus and Neptune band by band from NASA's ring fact sheets (radii, optical depth, albedo). Saturn's and Uranus's rings cast shadows on the planet, and the planets shadow their rings.
+- **Sun glow:** a soft warm glow around the Sun, at least 56 pixels in radius and 2.5 times the Sun's disc when it is larger, so the Sun stays visible from the edge of the solar system. It is a display choice, not a measured quantity.
 - **Background:** NASA's Deep Star Maps 2020 (`textures/starmap_2020_4k.jpg`), 1.7 billion stars from the Hipparcos-2, Tycho-2 and Gaia DR2 catalogues plotted over the whole sky. Our own shader turns each pixel's view direction from the ecliptic frame into J2000 right ascension and declination (obliquity 84,381.448″) and reads the map there, so the background never moves with distance, only with the camera's direction.
 - **Orientation:** every body with a published pole (right ascension and declination at J2000) is tilted to it and turns with its sidereal rotation period. The 20 moons with maps keep the centre of their map, 0° longitude, toward their planet as they orbit, with their pole square to the orbit on the side toward the ecliptic north, so the Moon shows Earth its familiar near side. The IAU report on cartographic coordinates (2015) defines Io's 0° meridian by the mean direction of Jupiter; the same rule is used for the other 19.
 
@@ -104,6 +108,7 @@ Every file in `textures/` and `shapes/` is NASA's, including the background star
 
 | Body | File | Source |
 |---|---|---|
+| Sun | `sun_vtad.jpg` | NASA Visualization Technology Applications and Development, Sun 3D Model `Sun_1_1391000.glb` (science.nasa.gov/learn/heat/resource/sun-3d-model): its 2048×1536 emissive map, laid out as an unfolded cube, unwrapped onto a 2048×1024 equirectangular map by casting a ray from the centre through the model's own triangles for every pixel, with no other change. NASA colours the model yellow-orange; sunlight itself is white. |
 | Mercury | `mercury_messenger.jpg` | MESSENGER MDIS global mosaic PIA15063 (NASA/JHU APL/Carnegie Institution of Washington), resampled from 6132×3066 |
 | Venus | `venus_magellan.jpg` | NASA/JPL-Caltech, NASA 3D Resources (Magellan radar surface, not the clouds seen from space) |
 | Earth | `earth_bmng_200405.jpg` | NASA Blue Marble Next Generation, May 2004, from the NASA WorldWind Java repository |
@@ -122,13 +127,13 @@ Every file in `textures/` and `shapes/` is NASA's, including the background star
 | Background (whole sky) | `starmap_2020_4k.jpg` | NASA/Goddard Space Flight Center Scientific Visualization Studio, Deep Star Maps 2020 by Ernie Wright (svs.gsfc.nasa.gov/4851), with Gaia DR2 data from ESA/Gaia/DPAC; `starmap_2020_4k.exr` with NASA's linear values encoded to 8-bit sRGB and no other change |
 | Rings of Jupiter, Saturn, Uranus, Neptune | tables in `assets.py` | NASA NSSDCA ring fact sheets; where a sheet gives a range, the middle is used, and rings listed without a width are not drawn |
 
-`textures/saturn.jpg` and `textures/neptune.jpg` are the original NASA maps that `derive_maps.py` calibrates. To rebuild the resampled, calibrated and uniform maps from the NASA downloads: `python derive_maps.py <folder with the downloads>`.
+`textures/saturn.jpg` and `textures/neptune.jpg` are the original NASA maps that `derive_maps.py` calibrates. To rebuild the resampled, calibrated, uniform and unwrapped maps from the NASA downloads: `python derive_maps.py <folder with the downloads>`.
 
 ## What is in it
 
 | Part | Owner | Files |
 |---|---|---|
-| Engine, rendering, course core | ZZ | `main.py`, `scene.py`, `render.py`, `shading.py`, `assets.py`, `derive_maps.py`, `textures/`, `shapes/`, `engine_tests/`, `run_report.py` |
+| Engine, rendering, course core | ZZ | `main.py`, `scene.py`, `render.py`, `shading.py`, `assets.py`, `sky.py`, `ui.py`, `orbits.py`, `derive_maps.py`, `textures/`, `shapes/`, `engine_tests/`, `run_report.py` |
 | Physics: N-body leapfrog, rails, checks | Member 2 | `kepler.py`, `physics.py`, `checks/` |
 | Sandbox controls and display | Member 3 | `sandbox.py`, `trails.py`, `hud.py`, `tests/`, `dev/` |
 | Data, evidence, hand-in | Member 4 | `data/`, `bodies.py`, `evidence/`, `docs/member4/`, `docs/report/` |
@@ -183,6 +188,7 @@ Every file logs with Python's `logging` module, and a crash writes its traceback
 ## Known limits
 
 - 417 bodies have no published mass, so they feel gravity but do not pull. Fast moons ride their two-body ellipse ("on rails") when time runs fast.
-- Bodies without a measured size are dots at every distance.
+- Bodies without a measured size are icons at every distance, and the 415 small moons among them are hidden until selected or shown with S.
+- An orbit ring is the two-body orbit of the moment around the parent, so it does not show the slow changes that the other bodies' pulls make over many revolutions.
 - A moon's pole is drawn square to its orbit, so the Moon's 6.7° tilt to its orbit and its slow rocking (libration) are not shown. A mapped moon whose planet is deleted stops turning.
 - Daphnis starts from JPL's mean elements, which JPL says are not meant for computing positions. S/2009 S1's orbit comes from NASA's "about 650 km" inside the B ring's edge, and its starting point along that orbit is a choice, not a measurement.

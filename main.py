@@ -14,6 +14,7 @@ from OpenGL import GL
 
 import assets
 import bodies
+import orbits
 import sandbox
 import ui
 from common import App
@@ -32,6 +33,8 @@ SLOW_FRAME_S = 0.25
 SLOW_FRAME_LOG_GAP_S = 5.0
 STATS_EVERY_S = 30.0
 GL_CHECK_EVERY = 600
+ALWAYS_SHOWN = ("star", "planet", "asteroid")
+MAX_UI_SCALE = 3.0
 ENGINE_HELP = [
     ("", ""),
     ("Left drag", "turn the camera around the selected body"),
@@ -41,6 +44,8 @@ ENGINE_HELP = [
     ("G", "lighting: gamma-correct / naive"),
     ("L", "sunlight: inverse-square fall-off / flat"),
     ("O", "ring optical depth shown x1 / x100 / x10000"),
+    ("P", "orbit rings on / off"),
+    ("S", "small moons (no measured size): hidden / shown"),
     ("Z", "depth-precision demo on / off"),
     ("[ / ]", "demo near plane: halve / double"),
     ("Esc", "quit"),
@@ -99,6 +104,8 @@ ENGINE_KEYS = {
     "G": glfw.KEY_G,
     "L": glfw.KEY_L,
     "O": glfw.KEY_O,
+    "P": glfw.KEY_P,
+    "S": glfw.KEY_S,
     "Z": glfw.KEY_Z,
     "[": glfw.KEY_LEFT_BRACKET,
     "]": glfw.KEY_RIGHT_BRACKET,
@@ -146,6 +153,8 @@ class Explorer:
         self.sandbox.ui_panels = True
         extend_help()
         self.renderer = Renderer(ctx)
+        self.orbits = orbits.OrbitRings()
+        self.show_small = False
         self.scene = Scene.from_records(self.sandbox.records, self.sandbox.local, self.physics.local_velocities())
         self.camera = FocusCamera()
         start = self.sandbox.index_of.get(START_FOCUS)
@@ -250,6 +259,10 @@ class Explorer:
             self.renderer.toggle_falloff()
         elif key == glfw.KEY_O:
             self.renderer.cycle_ring_boost()
+        elif key == glfw.KEY_P:
+            self.sandbox.say(f"orbit rings {'on' if self.orbits.toggle() else 'off'}")
+        elif key == glfw.KEY_S:
+            self.toggle_small_moons()
         elif key == glfw.KEY_Z:
             self.toggle_depth_demo()
         return True
@@ -288,18 +301,69 @@ class Explorer:
                             self.frames, len(self.scene.bodies), self.sandbox.time.speed_text(),
                             self.camera.body.name)
         if now - self.last_stats >= STATS_EVERY_S:
-            log.debug("after %.0f s: %d frames, %d slow, %d spheres and %d dots in the last frame, date %s",
-                      now - self.started, self.frames, self.slow_frames, self.renderer.spheres_drawn,
-                      self.renderer.dots_drawn, self.sandbox.time.date_text())
+            log.debug("after %.0f s: %d frames, %d slow, %d spheres, %d icons and %d orbit segments in the last "
+                      "frame, date %s", now - self.started, self.frames, self.slow_frames,
+                      self.renderer.spheres_drawn, self.renderer.icons_drawn, self.renderer.lines_drawn // 2,
+                      self.sandbox.time.date_text())
             self.last_stats = now
 
-    def draw(self, fb_size, win_size=None):
+    def toggle_small_moons(self):
+        self.show_small = not self.show_small
+        count = sum(1 for body in self.scene.bodies if body.kind == "moon" and not body.has_size)
+        log.info("small moons (%d with no measured size) %s", count, "shown" if self.show_small else "hidden")
+        self.sandbox.say(f"{count} small moons with no measured size {'shown' if self.show_small else 'hidden'}"
+                         f"{'' if self.show_small else ' (still simulated; Tab or S shows them)'}")
+
+    def view_masks(self):
+        kinds = np.array(self.sandbox.kinds, dtype=object)
+        parent = np.asarray(self.sandbox.parent_idx, dtype=int)
+        small = np.array([body.kind == "moon" and not body.has_size for body in self.scene.bodies], dtype=bool)
+        n = len(kinds)
+        system = np.zeros(n, dtype=bool)
+        i = self.sandbox.selected
+        if 0 <= i < n:
+            system |= parent == i
+            if kinds[i] == "moon" and parent[i] >= 0:
+                system[parent[i]] = True
+                system |= parent == parent[i]
+            if not self.show_small:
+                system &= ~small
+            system[i] = True
+        shown = np.isin(kinds, ALWAYS_SHOWN) | system
+        return shown, shown & (parent >= 0)
+
+    def orbit_lines(self, rings):
+        bodies = self.scene.bodies
+        return self.orbits.geometry(
+            rings, self.physics.parent, self.sandbox.local, self.physics.local_velocities(), self.physics.gm,
+            np.array([body.world for body in bodies]), np.array([body.dot_color for body in bodies]),
+            self.sandbox.kinds, [body.kind == "moon" and not body.has_size for body in bodies], self.sandbox.selected,
+            self.sandbox.names)
+
+    def prepare_view(self, ui_scale):
+        self.renderer.ui_scale = ui_scale
+        self.renderer.icon_mask = None
+        self.renderer.orbit_lines = None
+        n = len(self.scene.bodies)
+        if len(self.sandbox.names) != n or len(self.physics.gm) != n or len(self.physics.parent) != n:
+            log.debug("view masks skipped this frame: %d scene bodies, %d sandbox bodies, %d physics bodies", n,
+                      len(self.sandbox.names), len(self.physics.gm))
+            return
+        icons, rings = self.view_masks()
+        self.renderer.icon_mask = icons
+        if self.orbits.enabled:
+            self.renderer.orbit_lines = self.orbit_lines(rings)
+
+    def draw(self, fb_size, win_size=None, ui_scale=1.0):
         width, height = int(fb_size[0]), int(fb_size[1])
         if width <= 0 or height <= 0:
             return False
         self.fb_size = (width, height)
         self.win_size = tuple(win_size) if win_size is not None else (width, height)
+        self.prepare_view(ui_scale)
         self.renderer.draw(self.scene, self.camera, self.sandbox.time.t, (width, height))
+        visible = self.renderer.visible
+        self.sandbox.drawn = visible if len(visible) == len(self.sandbox.names) else None
         self.sandbox.draw(self.camera.world_view(), self.renderer.proj, (width, height), self.win_size, self.ctx)
         self.ui.draw(self.ctx, self.sandbox, width, height)
         if self.ui.failed and self.sandbox.ui_panels:
@@ -313,9 +377,9 @@ class Explorer:
         error = self.ctx.error
         if error != "GL_NO_ERROR":
             self.gl_errors += 1
-            log.error("OpenGL reported %s by frame %d (focus %s, %d spheres, %d dots, depth demo %s)", error,
+            log.error("OpenGL reported %s by frame %d (focus %s, %d spheres, %d icons, depth demo %s)", error,
                       self.frames, self.camera.body.name if self.camera.body else "none", self.renderer.spheres_drawn,
-                      self.renderer.dots_drawn, "on" if self.renderer.depth_demo else "off")
+                      self.renderer.icons_drawn, "on" if self.renderer.depth_demo else "off")
         return error
 
     def title(self):
@@ -338,6 +402,7 @@ class Window(App):
         self.max_frames = max_frames
         self.check_framebuffer()
         self.explorer = Explorer(self.ctx)
+        self.ui_scale = None
 
     def check_framebuffer(self):
         try:
@@ -368,8 +433,21 @@ class Window(App):
     def update(self, dt):
         self.explorer.update(dt)
 
+    def content_scale(self):
+        try:
+            scale = float(max(glfw.get_window_content_scale(self.win)))
+        except Exception:
+            scale = 1.0
+            if self.ui_scale is None:
+                log.exception("could not read the window's content scale; icons are drawn at 1x")
+        scale = min(max(scale, 1.0), MAX_UI_SCALE)
+        if scale != self.ui_scale:
+            log.info("window content scale %.2f: icons and the glow are drawn at %.2fx", scale, scale)
+            self.ui_scale = scale
+        return scale
+
     def draw(self):
-        if not self.explorer.draw(self.fb_size, self.win_size):
+        if not self.explorer.draw(self.fb_size, self.win_size, self.content_scale()):
             return
         self.set_title(self.explorer.title())
         if self.max_frames is not None and self.explorer.frames >= self.max_frames:

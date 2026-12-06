@@ -1,10 +1,17 @@
 import logging
 import re
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+from PIL import Image
 
 from engine_tests import support
 
 import assets
+import derive_maps
 
 log = logging.getLogger(__name__)
 READ_DATE = re.compile(r"read \d{4}-\d{2}-\d{2}")
@@ -88,6 +95,56 @@ class CatalogueTests(unittest.TestCase):
                     + len(assets.RINGS) + 3)
         self.assertEqual(len(lines), expected)
 
+
+
+class UnwrapTests(unittest.TestCase):
+    COLOURS = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 0, 255), (0, 255, 255), (128, 64, 0),
+               (255, 255, 255)]
+
+    def octahedron(self):
+        positions = np.array([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0],
+                              [0.0, 0.0, -1.0]])
+        faces, uv, octants = [], [], []
+        image = np.zeros((32, 64, 3), dtype=np.uint8)
+        for k, (sx, sy, sz) in enumerate([(sx, sy, sz) for sx in (1, -1) for sy in (1, -1) for sz in (1, -1)]):
+            column, row = k % 4, k // 4
+            image[row * 16:(row + 1) * 16, column * 16:(column + 1) * 16] = self.COLOURS[k]
+            corners = [0 if sx > 0 else 1, 2 if sy > 0 else 3, 4 if sz > 0 else 5]
+            base = len(uv)
+            for corner, (du, dv) in zip(corners, ((2, 2), (14, 2), (2, 14))):
+                uv.append(((column * 16 + du) / 64.0, (row * 16 + dv) / 32.0))
+            faces.append([base, base + 1, base + 2])
+            octants.append((sx, sy, sz))
+        expanded = np.array([positions[c] for k, (sx, sy, sz) in enumerate(octants)
+                             for c in (0 if sx > 0 else 1, 2 if sy > 0 else 3, 4 if sz > 0 else 5)])
+        return expanded, np.array(uv), np.array(faces), Image.fromarray(image), octants
+
+    def test_every_map_pixel_takes_the_colour_of_the_triangle_its_ray_hits(self):
+        positions, uv, faces, image, octants = self.octahedron()
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(derive_maps, "OUT_DIR", Path(folder)), \
+                mock.patch.object(derive_maps, "load_glb", return_value=(positions, None, uv, faces, image)):
+            with self.assertLogs("derive_maps", level="INFO") as caught:
+                out = derive_maps.unwrap_model_map("model.glb", "octahedron", width=128)
+            unwrapped = np.asarray(Image.open(out).convert("RGB"), dtype=int)
+        self.assertEqual(unwrapped.shape, (64, 128, 3))
+        self.assertIn("0 left", caught.output[-1])
+        lon = (np.arange(128) + 0.5) / 128 * 2.0 * np.pi - np.pi
+        lat = np.pi / 2 - (np.arange(64) + 0.5) / 64 * np.pi
+        directions = derive_maps.map_directions(lon[None, :], lat[:, None])
+        checked = 0
+        for k, signs in enumerate(octants):
+            inside = np.all(directions * np.array(signs) > 0.25, axis=-1)
+            checked += int(inside.sum())
+            np.testing.assert_allclose(unwrapped[inside], np.broadcast_to(self.COLOURS[k], (inside.sum(), 3)), atol=6,
+                                       err_msg=str(signs))
+        self.assertGreater(checked, 1000)
+
+    def test_a_model_without_a_texture_is_refused(self):
+        positions, uv, faces, _, _ = self.octahedron()
+        with mock.patch.object(derive_maps, "load_glb", return_value=(positions, None, uv, faces, None)):
+            with self.assertRaises(ValueError):
+                derive_maps.unwrap_model_map("model.glb", "octahedron", width=64)
 
 if __name__ == "__main__":
     unittest.main()

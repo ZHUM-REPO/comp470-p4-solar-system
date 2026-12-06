@@ -37,6 +37,7 @@ FIELDS = {
 }
 
 KIND_RANK = {"star": 3, "planet": 2, "asteroid": 1, "moon": 0}
+ALWAYS_LABELLED = ("star", "planet", "asteroid")
 
 SPEED_UNITS = [
     (1.0, "s", "s", (1, 2, 5, 10, 30)),
@@ -66,6 +67,9 @@ CLICK_SLOP_PX = 4.0
 MAX_SIBLING_LABELS = 12
 MAX_CHILD_LABELS = 12
 MESSAGE_SECONDS = 4.0
+LABEL_OFFSET_PX = 8.0
+LABEL_CHAR_PX = 9.0
+LABEL_LINE_PX = 18.0
 CONSOLE_PERIOD_S = 2.0
 FAST_STEP = 0.35
 
@@ -368,6 +372,8 @@ class Sandbox:
         self.show_arrows = True
         self.show_panel = True
         self.show_help = False
+        self.drawn = None
+        self._covered = []
         self.ui_panels = False
         self.message = ""
         self.message_until = 0.0
@@ -719,10 +725,16 @@ class Sandbox:
             return False
         return self.pick(self._to_framebuffer(cursor)) is not None
 
+    def drawn_mask(self):
+        drawn = self.drawn
+        if drawn is None or len(drawn) != len(self.names):
+            return np.ones(len(self.names), dtype=bool)
+        return np.asarray(drawn, dtype=bool)
+
     def pick(self, fb_xy):
         cam = camera_from_view(self.view)
         xy, front = project(self.world - cam, relative_vp(self.view, self.proj), *self.fb_size)
-        j = pick_index(fb_xy, xy, front, self.kinds)
+        j = pick_index(fb_xy, xy, front & self.drawn_mask(), self.kinds)
         if j is not None:
             self.select(j, "click")
         return j
@@ -759,15 +771,40 @@ class Sandbox:
             cols.append(c)
         return np.vstack(verts), np.vstack(cols)
 
+    def label_size(self, text):
+        atlas = getattr(self._hud, "atlas", None)
+        if atlas is not None:
+            return atlas.text_width(text) + 5.0, float(atlas.line_height)
+        return LABEL_CHAR_PX * len(text) + 5.0, LABEL_LINE_PX
+
     def labels(self, cam, vp):
+        drawn = self.drawn_mask()
         idx = self.system_indices(labels=True)
+        seen = set(idx)
+        idx += sorted((j for j in range(len(self.names)) if self.kinds[j] in ALWAYS_LABELLED and j not in seen),
+                      key=lambda j: (-KIND_RANK.get(self.kinds[j], 0), j))
+        idx = [j for j in idx if drawn[j]]
+        if not idx:
+            return []
         xy, front = project(self.world[idx] - cam, vp, *self.fb_size)
-        out = []
+        out, placed, covered = [], [], []
         for k, j in enumerate(idx):
-            if front[k]:
-                name = ("▸ " + self.names[j]) if j == self.selected else self.names[j]
-                colour = (1.0, 1.0, 0.6) if j == self.selected else self.colours[j]
-                out.append((xy[k, 0] + 8.0, xy[k, 1] - 8.0, name, colour))
+            if not front[k]:
+                continue
+            name = ("▸ " + self.names[j]) if j == self.selected else self.names[j]
+            x, y = xy[k, 0] + LABEL_OFFSET_PX, xy[k, 1] - LABEL_OFFSET_PX
+            w, h = self.label_size(name)
+            box = (x - 2.0, y, x - 2.0 + w, y + h)
+            if any(box[0] < b[2] and b[0] < box[2] and box[1] < b[3] and b[1] < box[3] for b in placed):
+                covered.append(self.names[j])
+                continue
+            placed.append(box)
+            colour = (1.0, 1.0, 0.6) if j == self.selected else self.colours[j]
+            out.append((x, y, name, colour))
+        if covered != self._covered:
+            self._covered = covered
+            if covered:
+                log.debug("labels left out where they would overlap: %s", ", ".join(covered))
         return out
 
     def hud_blocks(self):

@@ -4,7 +4,7 @@ This is the controls list for the README. Member 4 can paste it into the README'
 
 | Key / mouse | What it does |
 |---|---|
-| Left click | Select the nearest body (dot) on screen. A drag of more than 4 pixels does not count as a click, so it is still free for rotating the camera. |
+| Left click | Select the nearest body on screen, among the bodies that are drawn (changed by ZZ on 6 December 2026). A drag of more than 4 pixels does not count as a click, so it is still free for rotating the camera. |
 | Tab / Shift+Tab | Select the next / previous body |
 | Backspace | Select the parent of the selected body (moon → planet → Sun) |
 | Home | Select the Sun |
@@ -25,7 +25,7 @@ What is on screen:
 - **Body panel (right; the info panel's lines, drawn by ZZ's `ui.py` with mass and delete buttons since 6 December 2026):** the selected body's name, parent, mass, GM, size, rotation period, speed and distance relative to its parent, whether it moves by N-body gravity or "on rails", and the pull of every massive body on it, strongest first. Forces are in newtons. A massless body (no published mass) shows accelerations in m/s² instead.
 - **Status bar (bottom left):** how many bodies are on rails, the trail and arrow settings, and short messages. The date and speed moved to ZZ's time bar at the top on 6 December 2026.
 - **Arrows:** one arrow per massive body pulling on the selected body, coloured like that body. Arrow length is on a log scale: each tenfold weaker pull draws the arrow 10% of the longest arrow shorter.
-- **Labels:** names of the selected body's system: the body, its parent, its 12 largest moons and, if there are 12 or fewer, its siblings.
+- **Labels:** names of the selected body's system: the body, its parent, its 12 largest moons and, if there are 12 or fewer, its siblings; since 6 December 2026 also the Sun, every planet and every asteroid, only for bodies the renderer drew, and never two overlapping (see below).
 - **Window title:** date, speed, selected body and the on-rails count, followed by ZZ's depth-step readout.
 
 ## Changes by ZZ (6 December 2026)
@@ -36,3 +36,10 @@ ZZ asked for a Universe Sandbox-style time bar and body panel, a real-time start
 - **Panels:** with `ui_panels` on (set by `main.py`), the info panel and the date line are drawn by ZZ's `ui.py` instead (time bar at the top, body panel at the right, with clickable buttons). Off, everything looks as before.
 - **`hud.py`:** `Hud.draw_rows()` draws ready-made rectangles and text, so `ui.py` uses this module's glyph atlas and shader.
 - **Tests:** `make()` in `tests/test_sandbox.py` sets 1 day/s explicitly, so the existing time tests keep their meaning; new tests cover the real-time default, the speed steps, the multiplier text and the `ui_panels` switch.
+
+Later the same day ZZ asked that no name or dot be shown without a body behind it, and these changes followed:
+
+- **Drawn bodies only (`sandbox.py`):** `main.py` sets `drawn`, one flag per body, from the renderer each frame: true for a body drawn as a sphere or an icon and not hidden behind a nearer sphere. `labels()` and `pick()` skip the others, so a label never floats over empty space and a click cannot select a body that is not drawn. With `drawn` unset, or of the wrong length, every body counts as drawn, as before.
+- **Labels (`sandbox.py`):** after the selected body's system, the Sun, the planets and the asteroids are label candidates too (`ALWAYS_LABELLED`). A label whose box would overlap one already placed is left out; the selected body's label is placed first, then the system's in the old order. `label_size()` takes the box from the HUD's glyph atlas, or 9 × 18 pixels a character before the HUD starts.
+- **`hud.py`:** the panel's size line for a body with no measured size now ends "(drawn as an icon)", as the renderer draws round icons instead of square dots.
+- **Tests:** `DrawnFilterTests` in `tests/test_sandbox.py` cover the drawn filter for labels and clicks, the overlap rule and labels for planets outside the selected system.
