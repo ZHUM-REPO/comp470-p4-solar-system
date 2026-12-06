@@ -60,8 +60,16 @@ MAX_ARROWS = 10
 MAX_LISTED_PULLS = 8
 ARROW_DECADES = 10.0
 ARROW_FLOOR = 0.06
-ARROW_FRACTION = 0.3
-ARROW_WIDTH = 0.012
+ARROW_SHOW_PX = 16.0
+ARROW_FULL_PX = 40.0
+ARROW_RADII = 1.0
+ARROW_MIN_PX = 20.0
+ARROW_MAX_FRACTION = 0.12
+ARROW_WIDTH_PX = 1.2
+ARROW_ALPHA = 0.55
+ARROW_UNSIZED_FRACTION = 0.005
+ARROW_UNSIZED_MIN_KM = 250.0
+DEFAULT_FOV_DEG = 50.0
 PICK_RADIUS_PX = 14.0
 CLICK_SLOP_PX = 4.0
 MAX_SIBLING_LABELS = 12
@@ -102,7 +110,7 @@ HELP = [
     ("M / Shift+M", "multiply / divide the selected mass by 10"),
     ("Delete or X", "delete the selected body"),
     ("T", "trails: off / selected system / all bodies"),
-    ("A", "gravity arrows on / off"),
+    ("A", "gravity arrows on / off (they show once you zoom in)"),
     ("I", "info panel on / off"),
     ("H", "show / hide this list"),
 ]
@@ -263,7 +271,7 @@ def arrow_length_factors(magnitudes, decades=ARROW_DECADES, floor=ARROW_FLOOR):
     return np.clip(1.0 - (top - np.log10(m)) / decades, floor, 1.0)
 
 
-def arrow_mesh(origin, directions, lengths, width, colours, view_dir):
+def arrow_mesh(origin, directions, lengths, width, colours, view_dir, alpha=ARROW_ALPHA):
     verts = []
     cols = []
     origin = np.asarray(origin, dtype=np.float64)
@@ -283,7 +291,7 @@ def arrow_mesh(origin, directions, lengths, width, colours, view_dir):
         hw = width * 2.8
         a, b, c, d = s0 + p * w, s0 - p * w, s1 - p * w, s1 + p * w
         verts.extend([a, b, c, a, c, d, s1 + p * hw, s1 - p * hw, tip])
-        cols.extend([(colour[0], colour[1], colour[2], 0.95)] * 9)
+        cols.extend([(colour[0], colour[1], colour[2], alpha)] * 9)
     if not verts:
         return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 4), dtype=np.float32)
     return np.asarray(verts, dtype=np.float32), np.asarray(cols, dtype=np.float32)
@@ -374,6 +382,8 @@ class Sandbox:
         self.show_help = False
         self.drawn = None
         self._covered = []
+        self.ui_scale = 1.0
+        self.arrows_waiting = False
         self.ui_panels = False
         self.message = ""
         self.message_until = 0.0
@@ -653,7 +663,7 @@ class Sandbox:
         lines = [
             None if self.ui_panels else f"{self.time.date_text()}   time {self.time.speed_text()}",
             rails_line,
-            f"trails: {TRAIL_MODES[self.trail_mode]}   arrows: {'on' if self.show_arrows else 'off'}   H: controls",
+            f"trails: {TRAIL_MODES[self.trail_mode]}   arrows: {self.arrows_text()}   H: controls",
         ]
         if self.message and self.clock < self.message_until:
             lines.append(self.message)
@@ -750,26 +760,53 @@ class Sandbox:
                 entries.append((self.trails.points_of(self.names[i]), self.world[p], self.local[i], self.colours[i]))
         return trails.batch_segments(entries, cam)
 
+    def arrow_scale(self, i, dist):
+        radius = number(self.records[i], "radius_eq") or 0.0
+        if radius > 0.0:
+            effective = radius
+        else:
+            effective = max(ARROW_UNSIZED_FRACTION * float(np.linalg.norm(self.local[i])), ARROW_UNSIZED_MIN_KM)
+        if self.proj is not None:
+            focal = float(self.proj[1][1])
+        else:
+            focal = 1.0 / math.tan(math.radians(DEFAULT_FOV_DEG) / 2.0)
+        px_per_radian = 0.5 * max(self.fb_size[1], 1) * focal
+        return radius, effective / max(dist, 1e-300) * px_per_radian, px_per_radian
+
     def arrow_geometry(self, cam):
+        empty = np.zeros((0, 3), dtype=np.float32), np.zeros((0, 4), dtype=np.float32)
+        self.arrows_waiting = False
         i = self.selected
         pulls = self.gravity(i)[:MAX_ARROWS]
         if not pulls:
-            return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 4), dtype=np.float32)
+            return empty
         centre = self.world[i] - cam
         dist = float(np.linalg.norm(centre))
-        radius = number(self.records[i], "radius_eq") or 0.0
+        radius, radius_px, px_per_radian = self.arrow_scale(i, dist)
         if dist <= radius:
-            return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 4), dtype=np.float32)
-        longest = ARROW_FRACTION * max(dist - radius, 0.05 * dist)
+            return empty
+        scale = self.ui_scale
+        fade = (radius_px - ARROW_SHOW_PX * scale) / ((ARROW_FULL_PX - ARROW_SHOW_PX) * scale)
+        if fade <= 0.0:
+            self.arrows_waiting = True
+            return empty
+        km_per_px = (dist - radius) / px_per_radian
+        longest_px = min(max(ARROW_RADII * radius_px, ARROW_MIN_PX * scale), ARROW_MAX_FRACTION * self.fb_size[1])
+        longest, width = longest_px * km_per_px, ARROW_WIDTH_PX * scale * km_per_px
         factors = arrow_length_factors([p.accel for p in pulls])
-        dirs = [p.direction for p in pulls]
-        starts = centre
+        alpha = ARROW_ALPHA * min(fade, 1.0)
         verts, cols = [], []
-        for u, f, p in zip(dirs, factors, pulls):
-            v, c = arrow_mesh(starts + u * radius, [u], [longest * f], ARROW_WIDTH * longest, [p.colour], centre)
+        for pull, f in zip(pulls, factors):
+            u = pull.direction
+            v, c = arrow_mesh(centre + u * radius, [u], [longest * f], width, [pull.colour], centre, alpha)
             verts.append(v)
             cols.append(c)
         return np.vstack(verts), np.vstack(cols)
+
+    def arrows_text(self):
+        if not self.show_arrows:
+            return "off"
+        return "on, zoom in to see them" if self.arrows_waiting else "on"
 
     def label_size(self, text):
         atlas = getattr(self._hud, "atlas", None)

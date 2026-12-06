@@ -60,7 +60,7 @@ The same list is on screen when you press H.
 | M / Shift+M | Multiply / divide the selected body's mass by 10 |
 | Delete or X | Delete the selected body (its moons move to its parent) |
 | T | Orbit trails: off / selected system / all bodies |
-| A | Gravity arrows on / off |
+| A | Gravity arrows on / off (they show once you zoom in on the selected body) |
 | I | Body panel on / off |
 | H | Show / hide the controls list |
 | G | Lighting: gamma-correct / naive |
@@ -80,7 +80,7 @@ The same list is on screen when you press H.
 - **Body panel (right):** the selected body's name, parent, mass, GM, size, rotation period, speed and distance relative to its parent, "N-body" or "on rails", and the pull of every massive body on it in newtons (m/s² for a massless body), with buttons for mass ×10, mass ×0.1 and delete.
 - **Status bar (bottom left):** how many bodies are on rails, the trail and arrow settings, and short messages.
 - **Background:** NASA's star map of the whole sky (see below), turned into the program's ecliptic frame, so the Milky Way and the constellations sit where they are in the real sky.
-- **Arrows and labels:** one arrow per massive body pulling on the selected body, with log-scale lengths. Labels name the selected body's system and the Sun, every planet and every asteroid, but only bodies that are drawn; a label that would overlap one already placed is left out, the selected body's first.
+- **Arrows and labels:** one arrow per massive body pulling on the selected body, with log-scale lengths. The arrows show only once you zoom in, when the selected body is at least 16 pixels in radius on screen, and fade in up to 40 pixels. They stay small, at most 12% of the window's height, thin and half transparent, so they never cover the rest of the solar system; the status bar says "zoom in to see them" while they wait. Labels name the selected body's system and the Sun, every planet and every asteroid, but only bodies that are drawn; a label that would overlap one already placed is left out, the selected body's first.
 - **Window title:** date, speed, selected body, on-rails count, lighting mode, and the near plane with the depth step d²/(near·2²⁴) at the camera's distance d from the selected body's surface. With the depth demo on, the demo readout comes first.
 
 ## How the course core is built

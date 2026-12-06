@@ -364,6 +364,7 @@ class Explorer:
         self.renderer.draw(self.scene, self.camera, self.sandbox.time.t, (width, height))
         visible = self.renderer.visible
         self.sandbox.drawn = visible if len(visible) == len(self.sandbox.names) else None
+        self.sandbox.ui_scale = ui_scale
         self.sandbox.draw(self.camera.world_view(), self.renderer.proj, (width, height), self.win_size, self.ctx)
         self.ui.draw(self.ctx, self.sandbox, width, height)
         if self.ui.failed and self.sandbox.ui_panels:

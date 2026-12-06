@@ -4,7 +4,7 @@
 
 This folder documents Member 3's part of the work split: time controls, selection, mass change, delete, gravity arrows and values, orbit trails, and the info panel.
 
-**Changed by ZZ on 6 December 2026:** the time speeds (1-2-5 steps per unit, real-time default), where the info panel and date are drawn (ZZ's time bar and body panel in `ui.py`), and labels and clicks, which now reach only bodies that are drawn, with no overlapping labels. Details are at the end of `CONTROLS.md`.
+**Changed by ZZ on 6 December 2026:** the time speeds (1-2-5 steps per unit, real-time default), where the info panel and date are drawn (ZZ's time bar and body panel in `ui.py`), labels and clicks, which now reach only bodies that are drawn, with no overlapping labels, and the gravity arrows, which are now small and dim and show only when you zoom in. Details are at the end of `CONTROLS.md`.
 
 ## Files
 
@@ -13,7 +13,7 @@ This folder documents Member 3's part of the work split: time controls, selectio
 | `sandbox.py` | Time controls, selection (click and keys), mass ×10 / ÷10, delete, gravity values, arrow geometry, labels, the `Sandbox` class ZZ calls each frame |
 | `trails.py` | Parent-relative fading orbit trails and the small line/triangle shader used for trails and arrows |
 | `hud.py` | Info panel: Pillow glyph atlas on a texture with its own shader, number formatting, console fallback (`draw_rows` added by ZZ, 6 Dec 2026, for his time bar and body panel) |
-| `tests/` | 60 unit tests, including checks of the project rules (no comments or docstrings, logging, allowed libraries) |
+| `tests/` | 63 unit tests, including checks of the project rules (no comments or docstrings, logging, allowed libraries) |
 | `dev/` | Development harness: stand-in physics engine with the agreed interface, sourced demo data, windowed demo, headless screenshots |
 | `docs/member3/CONTROLS.md` | Controls list for the README |
 | `docs/member3/REPORT_SECTION.md` | Report section on the sandbox and the gravity display, with figures in `img/` |

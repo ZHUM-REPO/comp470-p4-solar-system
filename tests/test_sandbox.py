@@ -347,16 +347,67 @@ class GravityTests(unittest.TestCase):
         self.assertEqual(v.shape, (18, 3))
         self.assertAlmostEqual(float(v[8, 0]), 1.0)
 
-    def test_arrow_geometry_points_at_pulling_bodies(self):
+    def earth_view(self, distance):
         sb, _, _ = make()
         earth = sb.index_of["Earth"]
         sb.select(earth)
-        cam = sb.world[earth] + np.array([0.0, 1e6, 1e6])
+        sb.proj = perspective(50.0, 1.6, 1000.0, 1e10)
+        sb.fb_size = (1280, 800)
+        cam = sb.world[earth] + np.array([0.0, 0.6, 0.8]) * distance
+        return sb, earth, cam
+
+    def test_arrow_geometry_points_at_pulling_bodies(self):
+        sb, earth, cam = self.earth_view(4.2e4)
         v, _ = sb.arrow_geometry(cam)
         tip = v[8].astype(np.float64) + cam
         to_sun = sb.world[sb.root_index()] - sb.world[earth]
         along = tip - sb.world[earth]
         self.assertGreater(np.dot(along, to_sun) / np.linalg.norm(along) / np.linalg.norm(to_sun), 0.999)
+
+    def test_arrows_wait_until_you_zoom_in(self):
+        sb, earth, cam = self.earth_view(1.0e6)
+        v, _ = sb.arrow_geometry(cam)
+        self.assertEqual(len(v), 0)
+        self.assertTrue(sb.arrows_waiting)
+        self.assertIn("arrows: on, zoom in to see them", sb.status_lines()[-1])
+        sb.show_arrows = False
+        self.assertIn("arrows: off", sb.status_lines()[-1])
+
+    def test_arrows_fade_in_then_stay_small_and_dim(self):
+        px_per_radian = 400.0 / math.tan(math.radians(25.0))
+        sb, earth, _ = self.earth_view(1.0)
+        radius = sb.records[earth]["radius_eq"]
+        alphas, lengths = [], []
+        for radius_px in (28.0, 60.0, 400.0):
+            distance = radius * px_per_radian / radius_px
+            sb, earth, cam = self.earth_view(distance)
+            v, c = sb.arrow_geometry(cam)
+            self.assertFalse(sb.arrows_waiting)
+            start = sb.world[earth] - cam
+            reach = np.linalg.norm(v.astype(np.float64) - start, axis=1).max() - radius
+            lengths.append(reach / ((distance - radius) / px_per_radian))
+            alphas.append(float(c[:, 3].max()))
+        self.assertAlmostEqual(alphas[0], sandbox.ARROW_ALPHA * 0.5, places=3)
+        for alpha in alphas[1:]:
+            self.assertAlmostEqual(alpha, sandbox.ARROW_ALPHA, places=5)
+        self.assertLess(sandbox.ARROW_ALPHA, 0.6)
+        self.assertAlmostEqual(lengths[1], 60.0, delta=2.0)
+        self.assertLessEqual(lengths[2], sandbox.ARROW_MAX_FRACTION * 800 + 2.0)
+        self.assertGreaterEqual(lengths[0], sandbox.ARROW_MIN_PX - 1.0)
+
+    def test_arrows_of_a_body_with_no_size_use_its_orbit_scale(self):
+        sb, _, _ = make()
+        sb.proj = perspective(50.0, 1.6, 1000.0, 1e10)
+        sb.fb_size = (1280, 800)
+        unsized = [j for j, r in enumerate(sb.records) if not r.get("radius_eq") and sb.parent_idx[j] >= 0]
+        self.assertTrue(unsized)
+        j = unsized[0]
+        sb.select(j)
+        if not sb.gravity(j):
+            self.skipTest("the demo body with no size feels no pull")
+        near = max(sandbox.ARROW_UNSIZED_FRACTION * float(np.linalg.norm(sb.local[j])), sandbox.ARROW_UNSIZED_MIN_KM)
+        self.assertGreater(len(sb.arrow_geometry(sb.world[j] + np.array([0.0, 0.0, 4.0 * near]))[0]), 0)
+        self.assertEqual(len(sb.arrow_geometry(sb.world[j] + np.array([0.0, 0.0, 400.0 * near]))[0]), 0)
 
     def test_pull_formats_accepted(self):
         a = sandbox.normalize_pulls({2: [1.0, 0.0, 0.0]})

@@ -352,6 +352,33 @@ class ViewTests(ProgramCase):
             box.select(start, "test")
             self.explorer.sync_focus()
 
+    def test_gravity_arrows_wait_for_the_zoom_and_stay_small(self):
+        box = self.explorer.sandbox
+        start = box.selected
+        try:
+            self.select("Sun")
+            self.explorer.camera.look_from(main.START_DISTANCE_AU * sandbox.AU_KM, pitch=main.START_PITCH_RAD)
+            self.frames(1)
+            self.assertTrue(box.show_arrows and box.arrows_waiting)
+            self.assertIn("zoom in to see them", "\n".join(line for line in box.status_lines() if line))
+            self.select("Earth")
+            self.frames(1)
+            self.assertFalse(box.arrows_waiting)
+            verts, cols = box.arrow_geometry(sandbox.camera_from_view(box.view))
+            self.assertGreater(len(verts), 0)
+            self.assertLessEqual(float(cols[:, 3].max()), sandbox.ARROW_ALPHA + 1e-6)
+            xy, _ = sandbox.project(verts.astype(float), sandbox.relative_vp(box.view, box.proj), *box.fb_size)
+            centre, _ = sandbox.project(box.world[[box.selected]] - sandbox.camera_from_view(box.view),
+                                        sandbox.relative_vp(box.view, box.proj), *box.fb_size)
+            radius_px = np.hypot(*(xy - centre[0]).T).max()
+            limit = 0.5 * HEIGHT / np.tan(np.radians(25.0)) / 4.0 + sandbox.ARROW_MAX_FRACTION * HEIGHT
+            self.assertLess(radius_px, limit + 3.0)
+        finally:
+            box.select(start, "test")
+            self.explorer.sync_focus()
+            self.explorer.camera.look_from(main.START_DISTANCE_AU * sandbox.AU_KM, yaw=main.START_YAW_RAD,
+                                           pitch=main.START_PITCH_RAD)
+
     def test_p_turns_the_orbit_rings_off_and_on(self):
         renderer = self.explorer.renderer
         self.frames(1)
