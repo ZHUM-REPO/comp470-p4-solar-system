@@ -104,6 +104,7 @@ The same list is on screen when you press H.
 ## Realistic look
 
 - **Maps:** the Sun's map from NASA's Sun 3D model, and NASA surface maps for the 8 planets and 20 moons (Blue Marble for Earth, MESSENGER for Mercury, Magellan radar for Venus, LROC for the Moon, Cassini for Jupiter, NASA/JPL maps for the rest). Saturn's and Neptune's maps have their colours matched to NASA spacecraft photos, Uranus has one colour taken from Voyager 2's view, and the Sun's map is unwrapped from the model's own triangles; `derive_maps.py` rebuilds these from the NASA files. Areas no spacecraft has seen stay black, as in NASA's maps.
+- **Close-ups:** four bodies have sharper NASA maps for close views: Earth and the Moon at 8192×4096, Mercury at 6132×3066 and Jupiter at 3601×1801 (NASA's full files). A body's sharp map is read in the background once the body is more than 300 pixels in radius on screen, and is used from then on; the two most recently needed stay on the graphics card. Spheres also get a finer mesh once they are more than 1,500 pixels in radius.
 - **Shapes:** NASA shape models of Bennu, Ceres, Itokawa and Vesta, scaled to their measured size; Pallas, Psyche, Ryugu and Didymos are ellipsoids with JPL's measured axes and albedo.
 - **Rings:** the rings of Jupiter, Saturn, Uranus and Neptune band by band from NASA's ring fact sheets (radii, optical depth, albedo). Saturn's and Uranus's rings cast shadows on the planet, and the planets shadow their rings.
 - **Sun glow:** a soft warm glow around the Sun, at least 56 pixels in radius and 2.5 times the Sun's disc when it is larger, so the Sun stays visible from the edge of the solar system. It is a display choice, not a measured quantity.
@@ -133,9 +134,13 @@ Every file in `textures/` and `shapes/` is NASA's, including the background star
 | Ceres, Vesta, Bennu, Itokawa | `shapes/*_vtad.glb` | NASA Visualization Technology Applications and Development 3D models (science.nasa.gov/3d-resources), scaled to the JPL Small-Body Database diameter; their textures are scaled to the body's geometric albedo (Itokawa has none listed) |
 | Pallas, Psyche, Ryugu, Didymos | ellipsoids | JPL Small-Body Database extent as the three axes, grey at its geometric albedo |
 | Background (whole sky) | `starmap_2020_4k.jpg` | NASA/Goddard Space Flight Center Scientific Visualization Studio, Deep Star Maps 2020 by Ernie Wright (svs.gsfc.nasa.gov/4851), with Gaia DR2 data from ESA/Gaia/DPAC; `starmap_2020_4k.exr` with NASA's linear values encoded to 8-bit sRGB and no other change |
+| Earth, close up | `earth_bmng_200405_sharp.jpg` | NASA Earth Observatory, Blue Marble Next Generation with topography and bathymetry, May 2004, by Reto Stöckli (`world.topo.bathy.200405.3x21600x10800.jpg`, science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry), resampled from 21600×10800 to 8192×4096; the same map as `earth_bmng_200405.jpg`, downloaded 2026-12-07 |
+| Moon, close up | `moon_lroc_sharp.jpg` | NASA Scientific Visualization Studio, CGI Moon Kit `lroc_color_16bit_srgb_8k.tif` (LROC WAC colour, 2025 version, 8192×4096; svs.gsfc.nasa.gov/4720), its 16-bit values cut to their top 8 bits; downloaded 2026-12-07 |
+| Mercury, close up | `mercury_messenger_sharp.jpg` | MESSENGER MDIS global mosaic PIA15063 at its full 6132×3066 |
+| Jupiter, close up | `jupiter_cassini_sharp.jpg` | Cassini ISS cylindrical map PIA07782 at its full 3601×1801 |
 | Rings of Jupiter, Saturn, Uranus, Neptune | tables in `assets.py` | NASA NSSDCA ring fact sheets; where a sheet gives a range, the middle is used, and rings listed without a width are not drawn |
 
-`textures/saturn.jpg` and `textures/neptune.jpg` are the original NASA maps that `derive_maps.py` calibrates. To rebuild the resampled, calibrated, uniform and unwrapped maps from the NASA downloads: `python derive_maps.py <folder with the downloads>`.
+`textures/saturn.jpg` and `textures/neptune.jpg` are the original NASA maps that `derive_maps.py` calibrates. To rebuild the resampled, calibrated, uniform, unwrapped and sharp maps from the NASA downloads: `python derive_maps.py <folder with the downloads>`.
 
 ## What is in it
 
@@ -217,6 +222,7 @@ Every file logs with Python's `logging` module, and a crash writes its traceback
 - When a body is swallowed, its mass is added to the body that swallows it, but its momentum is not, so that body keeps its own velocity. Only stars and black holes swallow any body that comes inside them; a planet swallows only its own moons, so two planets, or moons of different planets, can pass through each other.
 - Running time backwards was taken out of the program on 6 December 2026, when R became Restart. The physics can still run backwards (Member 2's checks test it), but you can no longer watch it.
 - 417 bodies have no published mass, so they feel gravity but do not pull. Fast moons ride their two-body ellipse ("on rails") when time runs fast.
+- Only Earth, the Moon, Mercury and Jupiter have sharper maps for close views. The other planets and moons keep NASA maps of 1440×720 pixels or fewer, so they look soft when they fill the screen. Loading a sharp map can hold up one frame for a moment while it goes to the graphics card.
 - Bodies without a measured size are icons at every distance, and the 415 small moons among them are hidden until selected or shown with S.
 - An orbit ring is the two-body orbit of the moment around the parent, so it does not show the slow changes that the other bodies' pulls make over many revolutions.
 - A moon's pole is drawn square to its orbit, so the Moon's 6.7° tilt to its orbit and its slow rocking (libration) are not shown. A mapped moon whose planet is deleted stops turning.

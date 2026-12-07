@@ -3,6 +3,7 @@ import io
 import logging
 import math
 import types
+import time
 import unittest
 from unittest import mock
 from datetime import datetime, timedelta
@@ -14,6 +15,7 @@ from engine_tests import support
 
 import facts
 import hud
+import assets
 import main
 import render
 import sandbox
@@ -1069,6 +1071,28 @@ class SolarEventTests(ProgramCase):
             self.go_to(explorer, cme.arrival)
             self.frames(1, explorer=explorer)
             self.assertAlmostEqual(explorer.renderer.cmes[0][1], solar.AU_KM, delta=50.0)
+        finally:
+            explorer.sandbox.release()
+
+class SharpMapProgramTests(ProgramCase):
+    def test_zooming_in_on_earth_brings_in_its_sharp_map(self):
+        explorer = main.Explorer(self.ctx)
+        box = explorer.sandbox
+        try:
+            box.time.speed_index = 0
+            box.select(box.index_of["Earth"], "test")
+            explorer.sync_focus()
+            explorer.camera.look_from(1.3 * explorer.scene.get("Earth").radius_eq)
+            sharp = explorer.renderer.sharp
+            end = time.perf_counter() + 60.0
+            self.frames(1, explorer=explorer)
+            while "Earth" not in sharp.ready and "Earth" not in sharp.failed and time.perf_counter() < end:
+                self.frames(1, explorer=explorer)
+                time.sleep(0.05)
+            self.assertIn("Earth", sharp.ready)
+            self.assertEqual(sharp.ready["Earth"].size[0], min(assets.SHARP_WIDTH, render.max_texture_size(self.ctx)))
+            self.frames(2, explorer=explorer)
+            self.assertEqual(self.ctx.error, "GL_NO_ERROR")
         finally:
             explorer.sandbox.release()
 

@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from assets import SUN_MODEL_FILE
+from assets import SHARP_WIDTH, SUN_MODEL_FILE
 from shading import load_glb
 
 log = logging.getLogger(__name__)
@@ -16,6 +16,9 @@ DISC_THRESHOLD = 0.03
 CORE_RADIUS = 0.3
 EDGE_SAMPLES = 9
 INSIDE_TOLERANCE = 1e-9
+LARGEST_SOURCE_PIXELS = 21600 * 10800
+
+Image.MAX_IMAGE_PIXELS = LARGEST_SOURCE_PIXELS
 
 
 def find_disc(image):
@@ -84,8 +87,18 @@ def calibrate_colour(map_path, photo_path, name, box=None):
     return out
 
 
+def open_rgb(source):
+    image = Image.open(source)
+    if image.mode in ("RGB", "L"):
+        return image.convert("RGB")
+    if image.mode.startswith("I;16") or image.mode in ("RGB;16", "RGBA;16"):
+        values = np.asarray(image, dtype=np.float64)
+        return Image.fromarray(np.clip(np.round(values / 257.0), 0, 255).astype(np.uint8)).convert("RGB")
+    return image.convert("RGB")
+
+
 def resample(source, name, width=MAP_WIDTH):
-    image = Image.open(source).convert("RGB")
+    image = open_rgb(source)
     original = image.size
     if image.width > width:
         image = image.resize((width, width // 2), Image.LANCZOS)
@@ -214,6 +227,10 @@ def main(downloads):
     calibrate_colour(OUT_DIR / "neptune.jpg", downloads / "PIA01492.jpg", "neptune")
     calibrate_colour(OUT_DIR / "saturn.jpg", downloads / "PIA06077.jpg", "saturn", box=(700, 650, 1100, 850))
     unwrap_model_map(downloads / SUN_MODEL_FILE, "sun_vtad")
+    resample(downloads / "PIA15063.jpg", "mercury_messenger_sharp", SHARP_WIDTH)
+    resample(downloads / "PIA07782.jpg", "jupiter_cassini_sharp", SHARP_WIDTH)
+    resample(downloads / "world.topo.bathy.200405.3x21600x10800.jpg", "earth_bmng_200405_sharp", SHARP_WIDTH)
+    resample(downloads / "lroc_color_16bit_srgb_8k.tif", "moon_lroc_sharp", SHARP_WIDTH)
 
 
 if __name__ == "__main__":

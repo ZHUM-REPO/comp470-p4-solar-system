@@ -91,9 +91,26 @@ class CatalogueTests(unittest.TestCase):
 
     def test_describe_lists_everything(self):
         lines = assets.describe()
-        expected = (len(assets.TEXTURES) + len(assets.SHAPES) + len(assets.ELLIPSOIDS) + len(assets.ALBEDOS)
-                    + len(assets.RINGS) + 3)
+        expected = (len(assets.TEXTURES) + len(assets.SHARP) + len(assets.SHAPES) + len(assets.ELLIPSOIDS)
+                    + len(assets.ALBEDOS) + len(assets.RINGS) + 3)
         self.assertEqual(len(lines), expected)
+
+    def test_sharp_maps_are_bigger_copies_of_the_same_nasa_maps(self):
+        self.assertEqual(sorted(assets.SHARP), ["Earth", "Jupiter", "Mercury", "Moon"])
+        for name, entry in assets.SHARP.items():
+            self.assertIn(name, assets.TEXTURES)
+            self.assertTrue(entry.source.startswith("https://"), name)
+            self.assertTrue(entry.credit, name)
+            self.assertRegex(entry.note, FILE_DATE, name)
+            with Image.open(assets.sharp_path(name)) as sharp, Image.open(assets.texture_path(name)) as normal:
+                self.assertGreater(sharp.width, normal.width, name)
+                self.assertLessEqual(sharp.width, assets.SHARP_WIDTH, name)
+                self.assertAlmostEqual(sharp.width / sharp.height, 2.0, delta=0.002, msg=name)
+                small = [np.asarray(image.convert("RGB").resize((256, 128), Image.BOX), dtype=float)
+                         for image in (sharp, normal)]
+            difference = float(np.abs(small[0] - small[1]).mean())
+            log.info("%s: sharp map %dx%d, mean difference from the normal map %.2f levels", name, *sharp.size, difference)
+            self.assertLess(difference, 6.0, name)
 
 
 

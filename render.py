@@ -1,11 +1,13 @@
 import logging
 import math
+import threading
+import time
 
 import moderngl
 import numpy as np
 
 import assets
-from assets import EARTH_CORE_RADIUS_KM, SHELL_BODY, shadow_bands, shape_path, texture_path
+from assets import EARTH_CORE_RADIUS_KM, SHARP, SHARP_WIDTH, SHELL_BODY, shadow_bands, shape_path, sharp_path, texture_path
 from common import Orbit, perspective, scale, setu, translate
 from shading import (MAX_SPOTS, Textured, cap_mesh, load_glb, load_image, load_stl, mean_reflectance, ring_mesh,
                      textured_sphere)
@@ -49,6 +51,8 @@ GLOW_FLARE_BOOST = 1.6
 FINE_SPHERE_LAT = 256
 FINE_SPHERE_LON = 512
 FINE_SPHERE_PX = 1500.0
+SHARP_PX = 300.0
+SHARP_KEEP = 2
 C_KM_S = 299792.458
 C_SOURCE = "speed of light in vacuum (exact): NIST CODATA, https://physics.nist.gov/cgi-bin/cuu/Value?c, read 2026-12-07"
 BLACK_HOLE_SOURCE = ("event horizon radius R = 2GM/c^2: NASA Imagine the Universe, "
@@ -289,10 +293,87 @@ class FocusCamera:
         return view
 
 
+def max_texture_size(ctx):
+    try:
+        return min(int(ctx.info["GL_MAX_TEXTURE_SIZE"]), SHARP_WIDTH)
+    except Exception:
+        log.exception("could not read GL_MAX_TEXTURE_SIZE; sharp maps limited to 4096 pixels wide")
+        return 4096
+
+
+class SharpMaps:
+    def __init__(self, make_texture, max_width=SHARP_WIDTH, keep=SHARP_KEEP):
+        self.make_texture = make_texture
+        self.max_width = max_width
+        self.keep = keep
+        self.ready = {}
+        self.jobs = {}
+        self.wanted = {}
+        self.failed = set()
+        self.frame = 0
+        log.info("sharp maps for %s load when a body is over %g px in radius on screen, up to %d px wide, %d kept",
+                 ", ".join(SHARP), SHARP_PX, self.max_width, self.keep)
+
+    def texture(self, name, px):
+        if px >= SHARP_PX:
+            self.wanted[name] = self.frame
+            if name in SHARP and name not in self.ready and name not in self.jobs and name not in self.failed:
+                self.start(name, px)
+        return self.ready.get(name)
+
+    def start(self, name, px):
+        path = sharp_path(name)
+        job = {"path": path}
+
+        def work():
+            began = time.perf_counter()
+            try:
+                job["image"] = load_image(path, self.max_width)
+            except Exception as error:
+                log.exception("%s: could not read its sharp map %s", name, path)
+                job["error"] = error
+            job["seconds"] = time.perf_counter() - began
+            job["done"] = True
+
+        self.jobs[name] = job
+        log.info("%s is %.0f px in radius on screen: reading its sharp map %s in the background", name, px, path.name)
+        threading.Thread(target=work, name=f"sharp map {name}", daemon=True).start()
+
+    def tick(self):
+        self.frame += 1
+        for name in [name for name, job in self.jobs.items() if job.get("done")]:
+            job = self.jobs.pop(name)
+            if "error" in job:
+                self.failed.add(name)
+                log.error("%s keeps its normal map: its sharp map could not be read (%s)", name, job["error"])
+                continue
+            began = time.perf_counter()
+            try:
+                self.ready[name] = self.make_texture(job["image"])
+            except Exception:
+                self.failed.add(name)
+                log.exception("%s keeps its normal map: its sharp map could not be uploaded", name)
+                continue
+            log.info("%s: sharp map %s in use, %dx%d (read in %.2f s, uploaded in %.2f s)", name, job["path"].name,
+                     *job["image"].size, job["seconds"], time.perf_counter() - began)
+            self.trim()
+
+    def trim(self):
+        while len(self.ready) > self.keep:
+            oldest = min(self.ready, key=lambda key: self.wanted.get(key, -1))
+            self.ready.pop(oldest).release()
+            log.info("%s: sharp map released to keep only the %d most recently needed", oldest, self.keep)
+
+    def release(self):
+        for texture in self.ready.values():
+            texture.release()
+        self.ready.clear()
+
 class Renderer:
     def __init__(self, ctx):
         self.ctx = ctx
         self.textured = Textured(ctx)
+        self.sharp = SharpMaps(self.textured.texture, max_texture_size(ctx))
         self.icon_prog = ctx.program(vertex_shader=ICON_VERTEX_SHADER, fragment_shader=ICON_FRAGMENT_SHADER)
         self.glow_prog = ctx.program(vertex_shader=GLOW_VERTEX_SHADER, fragment_shader=GLOW_FRAGMENT_SHADER)
         self.glow_vao = ctx.vertex_array(self.glow_prog, [])
@@ -563,9 +644,10 @@ class Renderer:
         self.textured.set(view=view, proj=self.proj, gamma=int(self.gamma), falloff=int(self.falloff),
                           exposure=float(exposure), light_pos=light, night=NIGHT, eye_pos=eye,
                           light_pos2=light2, light_count=len(lights))
+        self.sharp.tick()
         for _, body, rel in spheres:
-            near = body.radius_eq / max(float(np.linalg.norm(rel - eye)), 1e-9) * self.px_per_radian > FINE_SPHERE_PX
-            self.draw_body(body, rel, t, exposure, fine=near)
+            px = body.radius_eq / max(float(np.linalg.norm(rel - eye)), 1e-9) * self.px_per_radian
+            self.draw_body(body, rel, t, exposure, px=px)
             if self.demo_ready and body is camera.body:
                 self.textured.set(ring_count=0)
                 self.draw_mesh(self.sphere, translate(rel) @ scale(EARTH_CORE_RADIUS_KM), use_tex=0,
@@ -575,7 +657,8 @@ class Renderer:
                 self.draw_rings(body, rel)
         self.ctx.disable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
 
-    def draw_body(self, body, rel, t, exposure, fine=False):
+    def draw_body(self, body, rel, t, exposure, fine=False, px=0.0):
+        fine = fine or px > FINE_SPHERE_PX
         model = translate(rel) @ body.shape(t)
         if body.kind == "black hole":
             self.textured.set(star_fx=0, shadow_sphere=0, two_sided=0, alpha=1.0, ring_count=0)
@@ -592,6 +675,8 @@ class Renderer:
         else:
             self.textured.set(star_fx=0)
         mesh, texture = self.assets_for(body)
+        if not unlit and texture is not None and mesh is self.sphere:
+            texture = self.sharp.texture(body.name, px) or texture
         if unlit and body.name != "Sun":
             texture = self.textures.get("Sun", texture)
         if fine and mesh is self.sphere:

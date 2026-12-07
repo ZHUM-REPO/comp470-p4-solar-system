@@ -1,8 +1,10 @@
 import logging
 import math
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from PIL import Image
@@ -528,6 +530,52 @@ class GlowTests(RenderCase):
         self.frame(scene, camera)
         self.assertEqual(self.renderer.glow_px, 0.0)
 
+
+class FakeTexture:
+    def __init__(self, size):
+        self.size = size
+        self.released = False
+
+    def release(self):
+        self.released = True
+
+
+class SharpMapTests(unittest.TestCase):
+    def wait(self, maps, name, timeout=60.0):
+        end = time.perf_counter() + timeout
+        while name in maps.jobs and time.perf_counter() < end:
+            time.sleep(0.02)
+            maps.tick()
+        maps.tick()
+
+    def test_a_sharp_map_is_read_in_the_background_once_a_body_is_big_and_only_two_are_kept(self):
+        made = []
+        maps = render.SharpMaps(lambda image: made.append(FakeTexture(image.size)) or made[-1], max_width=1024)
+        self.assertIsNone(maps.texture("Earth", render.SHARP_PX - 1.0))
+        self.assertEqual(maps.jobs, {})
+        self.assertIsNone(maps.texture("Saturn", 1.0e4))
+        self.assertEqual(maps.jobs, {})
+        for name in ("Earth", "Moon", "Mercury"):
+            maps.texture(name, render.SHARP_PX)
+            self.wait(maps, name)
+            self.assertIs(maps.texture(name, 10.0), made[-1], name)
+        self.assertEqual([texture.size for texture in made], [(1024, 512)] * 3)
+        self.assertEqual(sorted(maps.ready), ["Mercury", "Moon"])
+        self.assertTrue(made[0].released)
+        maps.release()
+        self.assertEqual(maps.ready, {})
+        self.assertTrue(all(texture.released for texture in made))
+
+    def test_a_missing_sharp_map_leaves_the_normal_one(self):
+        maps = render.SharpMaps(FakeTexture, max_width=512)
+        broken = assets.SHARP["Moon"]._replace(file="no_such_sharp_map.jpg")
+        with mock.patch.dict(assets.SHARP, {"Moon": broken}), self.assertLogs("render", "ERROR") as logs:
+            self.assertIsNone(maps.texture("Moon", 2.0 * render.SHARP_PX))
+            self.wait(maps, "Moon")
+        self.assertIn("Moon", maps.failed)
+        self.assertIsNone(maps.texture("Moon", 2.0 * render.SHARP_PX))
+        self.assertEqual(maps.jobs, {})
+        self.assertTrue(any("keeps its normal map" in line for line in logs.output))
 
 class OrbitTests(unittest.TestCase):
     MU = 1.32712440041e11
