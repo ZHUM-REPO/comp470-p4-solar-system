@@ -22,6 +22,7 @@ Each member writes their own section as Markdown in `docs/memberN/REPORT_SECTION
 | Gravity arrows and info panel on a selected body | 4 | Member 3 |
 | Depth demo, two near values (`evidence/screenshots/`) | 5 | Member 4 |
 | Gamma off vs on (`evidence/screenshots/`) | 5 | Member 4 |
+| Black hole scenario: shadow, rings and the numbers panel (formulas and sources in `docs/report/BLACK_HOLE.md`) | 1 or 6 | ZZ |
 
 Member 3's figures come from their test harness for now. Replace them with screenshots from the real program once everything is merged.
 
@@ -48,3 +49,4 @@ Member 3's figures come from their test harness for now. Replace them with scree
 - Hairer, E., Lubich, C. and Wanner, G. (2003). Geometric numerical integration illustrated by the Störmer–Verlet method. *Acta Numerica* 12, 399–450.
 - COMP 470 lecture decks L03, L04 and L05.
 - Marschner, S. and Shirley, P. *Fundamentals of Computer Graphics*, 5th ed.
+- Black hole scenario: the references at the end of `docs/report/BLACK_HOLE.md` (NASA Imagine the Universe, APOD, Space Math and SVS; Nemiroff 1993, hosted by NASA; NIST CODATA 2022; Darwin 1959 and Hawking 1975, both awaiting ZZ's approval).

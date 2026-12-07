@@ -1296,6 +1296,63 @@ class ScenarioTests(ProgramCase):
         finally:
             explorer.sandbox.release()
 
+    def test_the_black_hole_panel_shows_each_formula_for_the_camera(self):
+        explorer = self.fresh()
+        box = explorer.sandbox
+        try:
+            explorer.run_scenario("black_hole")
+            self.frames(1, explorer=explorer)
+            lines = explorer.ui.hole_lines
+            text = "\n".join(lines)
+            for expected in ("event horizon: 2.953 km", "photon sphere (blue ring): 4.430 km, 1.5 \u00d7 horizon",
+                             "shadow (white ring): 7.673 km from far, 2.598 \u00d7 horizon", "from here (11.8 km)",
+                             "the shadow is 68.5\u00b0 across", "your clock here: 0.8660 s per far-away second",
+                             "z = 0.1547 (wavelengths \u00d71.1547)", "blueshifted, wavelengths \u00d70.8660",
+                             "innermost stable orbit (orange ring): 8.860 km, 3 \u00d7 horizon",
+                             "stretch on a 2 m body here: 3.2\u00d710\u2078 m/s\u00b2",
+                             "Hawking temperature: 6.17\u00d710\u207b\u2078 K", "Einstein ring (green): 81.0\u00b0 across"):
+                self.assertIn(expected, text)
+            panel, header = ui.panel_lines(box, lines)
+            self.assertEqual(panel[header], "the black hole (no spin):")
+            self.assertIsNone(ui.panel_lines(box, None)[1])
+            self.assertNotIn("hole marks", explorer.renderer.extras_failed)
+            self.assertEqual(self.ctx.error, "GL_NO_ERROR")
+            box.select(box.index_of["Earth"], "test")
+            explorer.sync_focus()
+            self.frames(1, explorer=explorer)
+            self.assertIsNone(explorer.ui.hole_lines)
+        finally:
+            explorer.sandbox.release()
+
+    def test_the_camera_stays_outside_the_photon_sphere(self):
+        explorer = self.fresh()
+        try:
+            explorer.run_scenario("black_hole")
+            hole = explorer.scene.get("Sun")
+            explorer.camera.look_from(0.5 * hole.radius_eq)
+            self.frames(2, explorer=explorer)
+            self.assertAlmostEqual(explorer.camera.orbit.dist, render.HOLE_VIEW_MIN_RADII * hole.radius_eq)
+            self.assertGreater(render.HOLE_VIEW_MIN_RADII, 1.5)
+        finally:
+            explorer.sandbox.release()
+
+    def test_the_cameras_clock_falls_behind_near_the_hole_and_restarts_with_the_original(self):
+        explorer = self.fresh()
+        box = explorer.sandbox
+        try:
+            explorer.run_scenario("black_hole")
+            box.time.speed_index = sandbox.speed_index("1 h")
+            start, lag = box.time.t, explorer.hole_clock_lag
+            self.frames(5, dt=0.1, explorer=explorer)
+            elapsed = box.time.t - start
+            self.assertGreater(elapsed, 0.0)
+            self.assertAlmostEqual((explorer.hole_clock_lag - lag) / elapsed, 1.0 - math.sqrt(0.75), delta=1e-3)
+            explorer.run_ui_action("original")
+            self.frames(1, explorer=explorer)
+            self.assertEqual(explorer.hole_clock_lag, 0.0)
+        finally:
+            explorer.sandbox.release()
+
     def test_crash_course_needs_a_pass_or_a_hit_within_the_frame(self):
         r = np.array([[100000.0, 0.0, 0.0], [100000.0, 0.0, 0.0], [100000.0, 0.0, 0.0]])
         v = np.array([[0.1, 2.0, 0.0], [-0.1, 2.0, 0.0], [0.0, 40.0, 0.0]])

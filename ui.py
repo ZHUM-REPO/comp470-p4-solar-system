@@ -125,9 +125,12 @@ def sunspot_line(box):
     return f"  {when:%b %Y}: sunspot no. {value:.1f} ({source})"
 
 
-def panel_lines(box):
+def panel_lines(box, hole_lines=None):
     lines = box.info_lines()
     name = box.names[box.selected]
+    if hole_lines and box.kinds[box.selected] == "black hole":
+        k = lines.index("") if "" in lines else len(lines)
+        return lines[:k] + [""] + list(hole_lines) + lines[k:], k + 1
     extra = facts.panel_lines(name)
     if not extra or box.kinds[box.selected] != ("star" if name == "Sun" else "planet"):
         return lines, None
@@ -202,6 +205,7 @@ class ControlUI:
         self.panel_raised = False
         self.menu_open = False
         self.vsync = False
+        self.hole_lines = None
         self.fps = None
         self.fps_rect = None
         self.hover = None
@@ -330,7 +334,7 @@ class ControlUI:
         return rect
 
     def body_panel(self, out, box, atlas, width, height, buttons, panels):
-        lines, header = panel_lines(box)
+        lines, header = panel_lines(box, self.hole_lines)
         labels = [label for _, label in PANEL_BUTTONS]
         button_widths = [atlas.text_width(label) + 2 * PAD for label in labels]
         buttons_w = sum(button_widths) + GAP * (len(button_widths) - 1)

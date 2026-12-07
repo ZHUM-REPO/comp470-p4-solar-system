@@ -1,5 +1,6 @@
 import argparse
 import logging
+import math
 import platform
 import sys
 import time
@@ -16,8 +17,10 @@ from OpenGL import GL
 import assets
 import bodies
 import facts
+import hud
 import orbits
 import sandbox
+import blackhole
 import render
 import solar
 import ui
@@ -160,6 +163,17 @@ def crash_course(r, v, mu, radius, sim_dt, was_closing):
     passed = was_closing & ~closing
     return dives & (soon | passed), closing
 
+def duration_text(seconds):
+    seconds = max(float(seconds), 0.0)
+    if seconds < 60.0:
+        return f"{seconds:.1f} s"
+    if seconds < 3600.0:
+        return f"{int(seconds // 60)} min {int(seconds % 60):02d} s"
+    if seconds < 86400.0:
+        return f"{int(seconds // 3600)} h {int(seconds % 3600 // 60):02d} min"
+    return f"{seconds / 86400.0:,.1f} days"
+
+
 class Explorer:
     def __init__(self, ctx):
         self.ctx = ctx
@@ -211,6 +225,7 @@ class Explorer:
         self.activity = solar.Activity()
         self.events = deque()
         self.closing = None
+        self.hole_clock_lag = 0.0
         self.event_until = 0.0
         self.event_text = None
         self.orbits = orbits.OrbitRings()
@@ -349,6 +364,57 @@ class Explorer:
                  len(self.scene.bodies), len(self.scene.stars()),
                  "keeps its view" if self.camera.body is not None and self.camera.body.name == watched else
                  "moved to the selected body")
+
+    def hole_near_camera(self):
+        where = np.asarray(self.camera.origin(), dtype=float) + self.camera.eye()
+        best = None
+        for body in self.scene.bodies:
+            if body.kind == "black hole" and body.has_size:
+                distance = float(np.linalg.norm(np.asarray(body.world, dtype=float) - where))
+                if best is None or distance < best[1]:
+                    best = (body, distance)
+        return best
+
+    def tick_hole_clock(self, sim_dt):
+        near = self.hole_near_camera()
+        if near is None:
+            if self.hole_clock_lag:
+                log.info("no black hole now: the camera's clock lag (%.6g s) is cleared", self.hole_clock_lag)
+            self.hole_clock_lag = 0.0
+            return
+        hole, distance = near
+        self.hole_clock_lag += (1.0 - blackhole.clock_rate(hole.radius_eq, distance)) * sim_dt
+
+    def hole_lines(self):
+        box = self.sandbox
+        if not 0 <= box.selected < len(self.scene.bodies):
+            return None
+        hole = self.scene.bodies[box.selected]
+        if hole.kind != "black hole" or not hole.has_size:
+            return None
+        r_s = hole.radius_eq
+        here = float(np.linalg.norm(np.asarray(hole.world - self.camera.origin(), dtype=float) - self.camera.eye()))
+        return ["the black hole (no spin):",
+                f"  event horizon: {r_s:,.3f} km (2GM/c\u00b2)",
+                f"  photon sphere (blue ring): {blackhole.photon_sphere_km(r_s):,.3f} km,"
+                f" {blackhole.PHOTON_SPHERE_RADII:g} \u00d7 horizon",
+                f"  shadow (white ring): {blackhole.shadow_impact_km(r_s):,.3f} km from far, "
+                f"{blackhole.SHADOW_RADII:.3f} \u00d7 horizon",
+                f"  from here ({here:,.1f} km): the shadow is "
+                f"{math.degrees(2.0 * blackhole.shadow_angle(r_s, here)):.1f}\u00b0 across",
+                f"  your clock here: {blackhole.clock_rate(r_s, here):.4f} s per far-away second,"
+                f" {duration_text(self.hole_clock_lag)} behind",
+                f"  light leaving here: redshifted, z = {blackhole.redshift(r_s, here):.4f}"
+                f" (wavelengths \u00d7{1.0 + blackhole.redshift(r_s, here):.4f})",
+                f"  starlight arriving here: blueshifted, wavelengths \u00d7{blackhole.clock_rate(r_s, here):.4f}",
+                f"  innermost stable orbit (orange ring): {blackhole.isco_km(r_s):,.3f} km,"
+                f" {blackhole.ISCO_RADII:g} \u00d7 horizon",
+                f"  stretch on a {blackhole.TIDAL_LENGTH_M:g} m body here: "
+                f"{hud.sci(blackhole.tidal_m_s2(r_s, here), 2)} m/s\u00b2, "
+                f"{hud.sci(blackhole.tidal_m_s2(r_s, here) / blackhole.EARTH_GRAVITY_M_S2, 2)} \u00d7 Earth's gravity",
+                f"  Hawking temperature: {hud.sci(blackhole.hawking_kelvin(r_s), 3)} K",
+                f"  Einstein ring (green): {math.degrees(2.0 * blackhole.einstein_angle(r_s, here)):.1f}\u00b0 across,"
+                f" light bent by 4GM/(c\u00b2r)"]
 
     def fix_horizons(self):
         box = self.sandbox
@@ -572,6 +638,7 @@ class Explorer:
         self.camera.update(dt)
         sim_dt = self.sandbox.frame(dt)
         self.fix_horizons()
+        self.tick_hole_clock(float(sim_dt or 0.0))
         self.swallow(float(sim_dt or 0.0))
         if len(self.sandbox.local) != len(self.scene.bodies):
             self.rebuild_scene("body counts differ")
@@ -634,6 +701,7 @@ class Explorer:
         self.renderer.ui_scale = ui_scale
         self.renderer.icon_mask = None
         self.renderer.orbit_lines = None
+        self.renderer.hole_marks = self.orbits.enabled
         n = len(self.scene.bodies)
         if len(self.sandbox.names) != n or len(self.physics.gm) != n or len(self.physics.parent) != n:
             log.debug("view masks skipped this frame: %d scene bodies, %d sandbox bodies, %d physics bodies", n,
@@ -663,6 +731,7 @@ class Explorer:
         self.count_frame()
         self.ui.fps = self.fps
         self.ui.vsync = self.vsync
+        self.ui.hole_lines = self.hole_lines()
         self.ui.draw(self.ctx, self.sandbox, width, height)
         if self.ui.failed and self.sandbox.ui_panels:
             self.sandbox.ui_panels = False
