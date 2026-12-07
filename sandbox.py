@@ -50,7 +50,7 @@ SPEED_UNITS = [
 ]
 SPEEDS = [(count * unit_s, f"{count} {one if count == 1 else many}")
           for unit_s, one, many, counts in SPEED_UNITS for count in counts]
-DEFAULT_SPEED = 0
+DEFAULT_SPEED = next(i for i, (_, label) in enumerate(SPEEDS) if label == "1 day")
 MAX_REAL_DT = 0.1
 
 MASS_STEP = 10.0

@@ -38,6 +38,9 @@ STATS_EVERY_S = 30.0
 GL_CHECK_EVERY = 600
 RESTART_CONFIRM_S = ui.RESTART_CONFIRM_S
 EVENT_MESSAGE_S = 2.0
+MAX_FPS = 360
+FPS_WINDOW_S = 0.5
+PACE_SPIN_S = 0.0015
 EVENT_QUEUE = 3
 ALWAYS_SHOWN = ("star", "planet", "asteroid")
 MAX_UI_SCALE = 3.0
@@ -48,6 +51,7 @@ ENGINE_HELP = [
     ("Click the time bar", "slower, pause / play, faster, restart"),
     ("Click the body panel", "mass x10 / x0.1, delete"),
     ("R", f"restart from {ui.START_TEXT} (press twice within {RESTART_CONFIRM_S:g} s)"),
+    ("Scenarios (top left)", "what-ifs, vsync on / off, back to the original"),
     ("G", "lighting: gamma-correct / naive"),
     ("L", "sunlight: inverse-square fall-off / flat"),
     ("O", "ring optical depth shown x1 / x100 / x10000"),
@@ -161,6 +165,11 @@ class Explorer:
         for line in solar.describe():
             log.debug("solar data: %s", line)
         self.clock = 0.0
+        self.vsync = False
+        self.vsync_switch = None
+        self.fps = None
+        self.fps_since = None
+        self.fps_frames = 0
         self.restart_until = None
         self.restarts = 0
         self.renderer = Renderer(ctx)
@@ -291,10 +300,35 @@ class Explorer:
     def run_ui_action(self, name):
         key, mods, what = ui.ACTIONS[name]
         log.info("button: %s", what)
-        if name == "restart":
+        if name == "scenarios":
+            self.ui.menu_open = not self.ui.menu_open
+            return
+        self.ui.menu_open = False
+        if name == "original":
+            self.restart("Scenarios menu")
+        elif name == "vsync":
+            self.set_vsync(not self.vsync)
+        elif name == "restart":
             self.request_restart("Restart button")
         elif self.sandbox.on_key(key, glfw.PRESS, mods):
             self.sync_focus()
+
+    def set_vsync(self, on):
+        self.vsync = bool(on)
+        if self.vsync_switch is not None:
+            self.vsync_switch(self.vsync)
+        self.sandbox.say("vsync on: the frame rate follows your screen" if self.vsync else
+                         f"vsync off: up to {MAX_FPS} fps")
+
+    def count_frame(self):
+        now = time.perf_counter()
+        if self.fps_since is None:
+            self.fps_since, self.fps_frames = now, 0
+            return
+        self.fps_frames += 1
+        if now - self.fps_since >= FPS_WINDOW_S:
+            self.fps = self.fps_frames / (now - self.fps_since)
+            self.fps_since, self.fps_frames = now, 0
 
     def zoom(self, dy):
         self.camera.zoom(dy)
@@ -452,6 +486,9 @@ class Explorer:
         self.sandbox.ui_scale = ui_scale
         self.sandbox.draw(self.camera.world_view(), self.renderer.proj, (width, height), self.win_size, self.ctx)
         self.ui.restart_armed = self.restart_armed()
+        self.count_frame()
+        self.ui.fps = self.fps
+        self.ui.vsync = self.vsync
         self.ui.draw(self.ctx, self.sandbox, width, height)
         if self.ui.failed and self.sandbox.ui_panels:
             self.sandbox.ui_panels = False
@@ -522,12 +559,21 @@ class Explorer:
 
 
 class Window(App):
-    def __init__(self, max_frames=None):
+    def __init__(self, max_frames=None, fps=MAX_FPS, vsync=False):
         super().__init__(TITLE)
+        self.frame_s = 1.0 / fps if fps else 0.0
+        self.next_frame = None
+        if vsync:
+            log.info("frame rate: vsync on (the course default), so it follows the screen's refresh rate")
+        else:
+            glfw.swap_interval(0)
+            log.info("frame rate: vsync off, %s", f"capped at {fps} fps" if fps else "no cap")
         log.info("OpenGL %s on %s", self.ctx.info["GL_VERSION"], self.ctx.info["GL_RENDERER"])
         self.max_frames = max_frames
         self.check_framebuffer()
         self.explorer = Explorer(self.ctx)
+        self.explorer.vsync = vsync
+        self.explorer.vsync_switch = self.set_vsync
         self.ui_scale = None
 
     def check_framebuffer(self):
@@ -573,6 +619,33 @@ class Window(App):
         return scale
 
     def draw(self):
+        try:
+            self.draw_frame()
+        finally:
+            self.pace()
+
+    def set_vsync(self, on):
+        try:
+            glfw.swap_interval(1 if on else 0)
+            log.info("vsync %s", "on: the frame rate follows the screen" if on else f"off: capped at {MAX_FPS} fps")
+        except Exception:
+            log.exception("could not switch vsync %s", "on" if on else "off")
+
+    def pace(self):
+        if self.frame_s <= 0.0:
+            return
+        now = glfw.get_time()
+        if self.next_frame is None or now > self.next_frame + self.frame_s:
+            self.next_frame = now + self.frame_s
+            return
+        wait = self.next_frame - now
+        if wait > PACE_SPIN_S:
+            time.sleep(wait - PACE_SPIN_S)
+        while glfw.get_time() < self.next_frame:
+            pass
+        self.next_frame += self.frame_s
+
+    def draw_frame(self):
         if not self.explorer.draw(self.fb_size, self.win_size, self.content_scale()):
             return
         self.set_title(self.explorer.title())
@@ -585,9 +658,15 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=TITLE)
     parser.add_argument("--frames", type=int, default=None, metavar="N",
                         help="close the window after N frames (used by run_report.py)")
+    parser.add_argument("--fps", type=int, default=MAX_FPS, metavar="N",
+                        help=f"most frames per second (default {MAX_FPS}; 0 for no cap)")
+    parser.add_argument("--vsync", action="store_true",
+                        help="keep the course's vsync, so the frame rate follows the screen")
     args = parser.parse_args(argv)
     if args.frames is not None and args.frames < 1:
         parser.error("--frames must be 1 or more")
+    if args.fps < 0:
+        parser.error("--fps must be 0 or more")
     return args
 
 
@@ -598,7 +677,7 @@ def main(argv=None):
     log_versions()
     window = None
     try:
-        window = Window(max_frames=args.frames)
+        window = Window(max_frames=args.frames, fps=args.fps, vsync=args.vsync)
         window.run()
     except Exception:
         log.exception("the program stopped because of an error")

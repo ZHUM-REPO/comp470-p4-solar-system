@@ -64,6 +64,20 @@ class TrailTests(unittest.TestCase):
         self.assertEqual(len(store.points_of("M")), 1)
         self.assertTrue(store.is_too_fast("M"))
 
+    def test_a_too_fast_body_is_logged_once_while_its_steps_flicker(self):
+        store = trails.TrailStore()
+        angles = [0.0]
+        for k in range(1, 40):
+            angles.append(angles[-1] + (2.0 if k % 2 else 0.1))
+        logging.disable(logging.NOTSET)
+        try:
+            with self.assertLogs("trails", level="INFO") as logs:
+                for angle in angles:
+                    store.update(["S", "M"], [None, "S"], self.circle(angle))
+        finally:
+            logging.disable(logging.CRITICAL)
+        self.assertEqual(sum("trails cleared" in line for line in logs.output), 1)
+
     def test_parent_change_starts_new_trail(self):
         store = trails.TrailStore()
         store.update(["S", "E", "M"], [None, "S", "E"], np.array([[0, 0, 0], [10, 0, 0], [1, 0, 0]], float))

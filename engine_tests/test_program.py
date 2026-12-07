@@ -1,6 +1,9 @@
+import contextlib
+import io
 import logging
 import types
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta
 
 import glfw
@@ -101,7 +104,7 @@ class ProgramCase(unittest.TestCase):
 
 
 class StartTests(ProgramCase):
-    def test_starts_on_the_sun_far_away_at_real_time_with_every_body(self):
+    def test_starts_on_the_sun_far_away_at_one_day_per_second_with_every_body(self):
         explorer = main.Explorer(self.ctx)
         try:
             self.assertEqual(len(explorer.scene.bodies), 475)
@@ -110,7 +113,7 @@ class StartTests(ProgramCase):
             self.assertAlmostEqual(explorer.camera.orbit.dist / sandbox.AU_KM, main.START_DISTANCE_AU, places=6)
             self.assertEqual(explorer.camera.orbit.pitch, main.START_PITCH_RAD)
             self.assertEqual(explorer.camera.orbit.yaw, main.START_YAW_RAD)
-            self.assertEqual(explorer.sandbox.time.rate, 1.0)
+            self.assertEqual(explorer.sandbox.time.rate, sandbox.DAY_S)
             self.in_step(explorer)
         finally:
             explorer.sandbox.release()
@@ -126,7 +129,7 @@ class StartTests(ProgramCase):
         self.assertIn(self.explorer.camera.body.name, self.explorer.title())
         self.assertIn("lighting gamma-correct", self.explorer.title())
         names = [button.name for button in self.explorer.ui.buttons]
-        self.assertEqual(names, ["slower", "pause", "faster", "restart", "mass_up", "mass_down", "delete"])
+        self.assertEqual(names, ["slower", "pause", "faster", "restart", "scenarios", "mass_up", "mass_down", "delete"])
 
     def test_positions_stay_equal_to_the_sandbox_while_time_runs(self):
         self.frames(20)
@@ -473,6 +476,56 @@ class UITests(ProgramCase):
         explorer.on_button(glfw.MOUSE_BUTTON_LEFT, False, xy)
         self.frames(1, explorer=explorer)
 
+    def test_the_scenarios_menu_switches_vsync_and_goes_back_to_the_original(self):
+        explorer = main.Explorer(self.ctx)
+        switched = []
+        explorer.vsync_switch = switched.append
+        try:
+            self.frames(2, explorer=explorer)
+            self.assertNotIn("vsync", [b.name for b in explorer.ui.buttons])
+            self.click("scenarios", explorer)
+            self.assertTrue(explorer.ui.menu_open)
+            self.assertEqual([b.label for b in explorer.ui.buttons if b.name in ui.MENU_ITEMS],
+                             ["Original solar system", "Vsync: off"])
+            self.click("vsync", explorer)
+            self.assertEqual(switched, [True])
+            self.assertTrue(explorer.vsync and explorer.ui.vsync)
+            self.assertFalse(explorer.ui.menu_open)
+            self.assertIn("vsync on", explorer.sandbox.message)
+            box = explorer.sandbox
+            self.frames(10, dt=0.1, explorer=explorer)
+            self.assertFalse(box.time.date_text().startswith("2025-01-01"))
+            self.click("scenarios", explorer)
+            self.click("original", explorer)
+            self.assertIsNot(explorer.sandbox, box)
+            self.assertTrue(explorer.sandbox.time.date_text().startswith("2025-01-01"))
+            self.click("scenarios", explorer)
+            middle = (support.SIZE[0] / 2.0, support.SIZE[1] / 2.0)
+            explorer.on_button(glfw.MOUSE_BUTTON_LEFT, True, middle)
+            explorer.on_button(glfw.MOUSE_BUTTON_LEFT, False, middle)
+            self.assertFalse(explorer.ui.menu_open)
+        finally:
+            explorer.sandbox.release()
+
+    def test_the_fps_counter_sits_bottom_right_with_the_body_panel_above_it(self):
+        with mock.patch.object(main, "FPS_WINDOW_S", 0.0):
+            self.frames(3)
+        controls = self.explorer.ui
+        self.assertGreater(controls.fps, 0.0)
+        width, height = support.SIZE
+        rect = controls.fps_rect
+        self.assertEqual((rect[2], rect[3]), (width - ui.MARGIN, height - ui.MARGIN))
+        body = [p for p in controls.panels if p[2] == width - ui.MARGIN and p[1] > ui.BAR_H]
+        self.assertTrue(body)
+        self.assertLessEqual(body[0][3], rect[1] - ui.GAP)
+
+    def test_the_frame_cap_and_vsync_options(self):
+        self.assertEqual((main.parse_args([]).fps, main.parse_args([]).vsync), (main.MAX_FPS, False))
+        self.assertTrue(main.parse_args(["--vsync"]).vsync)
+        self.assertEqual(main.parse_args(["--fps", "0"]).fps, 0)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            main.parse_args(["--fps", "-1"])
+
     def test_the_sunspot_line_shows_noaas_value_for_the_simulated_month(self):
         start = datetime(2025, 1, 1)
 
@@ -537,11 +590,12 @@ class UITests(ProgramCase):
                 status = ui.status_box(box, atlas, width, height)
                 below = [button.rect[3] for button in controls.buttons if button.name in ("mass_up", "delete")]
                 self.assertLessEqual(max(below), panel[3])
-                if status[2] + ui.GAP > panel[0]:
+                self.assertEqual(controls.panel_raised, status[2] + ui.GAP > panel[0])
+                if controls.panel_raised:
                     raised.append((width, height))
                     self.assertLessEqual(panel[3], status[1] - ui.GAP)
                 else:
-                    self.assertGreater(panel[3], status[1])
+                    self.assertLessEqual(panel[3], height - ui.MARGIN)
             self.assertIn((640, 480), raised)
             self.assertNotIn((1600, 900), raised)
             lines, _ = ui.panel_lines(box)
@@ -590,8 +644,8 @@ class UITests(ProgramCase):
             self.click("restart", explorer)
             self.assertIsNot(explorer.sandbox, box)
             self.assertEqual(explorer.restarts, 1)
-            self.assertLess(explorer.sandbox.time.t, 0.1)
-            self.assertEqual(explorer.sandbox.time.rate, 1.0)
+            self.assertTrue(explorer.sandbox.time.date_text().startswith("2025-01-01"))
+            self.assertEqual(explorer.sandbox.time.rate, sandbox.DAY_S)
             self.assertFalse(self.button("restart", explorer).active)
             self.assertTrue(explorer.sandbox.message.startswith("restarted from 1 Jan 2025"))
         finally:
@@ -920,6 +974,7 @@ class SolarEventTests(ProgramCase):
 
     def settled(self):
         explorer = main.Explorer(self.ctx)
+        explorer.sandbox.time.speed_index = 0
         self.frames(24, dt=0.25, explorer=explorer)
         return explorer
 
@@ -985,6 +1040,7 @@ class SolarEventTests(ProgramCase):
     def test_without_earth_the_cme_still_flies_out_past_1_au(self):
         explorer = main.Explorer(self.ctx)
         box = explorer.sandbox
+        box.time.speed_index = 0
         try:
             box.select(box.index_of["Earth"], "test")
             explorer.sync_focus()

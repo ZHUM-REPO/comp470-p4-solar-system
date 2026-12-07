@@ -45,7 +45,10 @@ GLOW_DISC_FACTOR = 2.5
 GLOW_COLOR = (1.0, 0.86, 0.6)
 GLOW_STRENGTH = 1.0
 GLOW_FLICKER = ((0.04, 1.3, 0.0), (0.03, 2.9, 1.1), (0.02, 5.3, 2.3))
-GLOW_FLARE_BOOST = 0.8
+GLOW_FLARE_BOOST = 1.6
+FINE_SPHERE_LAT = 256
+FINE_SPHERE_LON = 512
+FINE_SPHERE_PX = 1500.0
 NO_SPOTS = np.zeros((MAX_SPOTS, 4))
 CME_COLOR = (0.62, 0.78, 1.0)
 CME_LAYERS = ((1.0, 1.0, 0.5), (0.985, 0.7, 0.4), (0.97, 0.4, 0.35))
@@ -108,16 +111,64 @@ GLOW_FRAGMENT_SHADER = """
 #version 330
 uniform vec3 u_color;
 uniform float u_strength;
+uniform float u_time;
+uniform float u_disc;
+uniform int u_fx;
+uniform vec3 u_flare;
 in vec2 v_q;
 out vec4 f_col;
+
+float h1(float n) {
+    return fract(sin(n * 91.345) * 43758.5453);
+}
+
+float n1(float x) {
+    float i = floor(x);
+    float f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(h1(i), h1(i + 1.0), f);
+}
+
 void main() {
     float q = length(v_q);
     if (q >= 1.0) {
         discard;
     }
     float fall = 1.0 - q;
-    float glow = u_strength * fall * fall * (0.35 + 0.65 * exp(-8.0 * q * q));
-    f_col = vec4(u_color * glow, 1.0);
+    vec3 col = u_color * u_strength * fall * fall * (0.35 + 0.65 * exp(-8.0 * q * q));
+    if (u_fx == 1 && u_disc > 0.0) {
+        float ang = atan(v_q.y, v_q.x);
+        float above = max(q - u_disc, 0.0);
+        float turn = ang / 6.2832 + 0.5;
+        float streak = 0.6 * n1(turn * 18.0 + 0.04 * u_time) + 0.4 * n1(turn * 47.0 - 0.07 * u_time);
+        float corona = exp(-above / max(0.32 * u_disc, 0.01)) * (0.45 + 1.1 * streak * streak);
+        col += u_color * u_strength * 0.85 * corona * fall * step(0.985 * u_disc, q);
+        for (int i = 0; i < 9; i++) {
+            float fi = float(i);
+            float life = 8.0 + 7.0 * h1(fi + 3.1);
+            float clock = u_time + life * h1(fi + 7.7);
+            float age = fract(clock / life);
+            float cycle = floor(clock / life);
+            float centre = 6.2832 * h1(fi * 13.1 + cycle * 1.37);
+            float halfw = 0.035 + 0.06 * h1(fi * 5.3 + cycle);
+            float rise = u_disc * (0.025 + 0.07 * h1(fi * 2.9 + cycle)) * smoothstep(0.0, 0.45, age);
+            float fade = smoothstep(0.0, 0.2, age) * (1.0 - smoothstep(0.65, 1.0, age));
+            float s = atan(sin(ang - centre), cos(ang - centre)) / halfw;
+            if (abs(s) < 1.0) {
+                float arch = u_disc + rise * sqrt(1.0 - s * s);
+                float thick = 0.0012 + 0.0035 * u_disc;
+                float d = (q - arch) / thick;
+                float strand = 0.55 + 0.45 * n1(s * 7.0 + fi * 3.3 + 0.3 * u_time);
+                col += vec3(1.0, 0.33, 0.24) * fade * strand * step(u_disc, q) * (1.1 * exp(-d * d) + 0.25 * exp(-0.06 * d * d));
+            }
+        }
+        if (u_flare.z > 0.0) {
+            float a = acos(clamp(dot(v_q / max(q, 1e-6), u_flare.xy), -1.0, 1.0));
+            col += vec3(1.0, 0.9, 0.75) * u_flare.z * 2.2 * exp(-pow(a / 0.3, 2.0))
+                * exp(-above / max(0.6 * u_disc, 0.01)) * step(0.985 * u_disc, q);
+        }
+    }
+    f_col = vec4(col, 1.0);
 }
 """
 
@@ -234,6 +285,9 @@ class Renderer:
         self.glow_vao = ctx.vertex_array(self.glow_prog, [])
         self.lines = LineRenderer(ctx)
         self.sphere = self.textured.mesh(textured_sphere(SPHERE_LAT, SPHERE_LON))
+        self.fine = None
+        self.px_per_radian = 1.0
+        self.frame_t = 0.0
         light_half, dark_half = striped_sphere()
         self.halves = (self.textured.mesh(light_half), self.textured.mesh(dark_half))
         self.textures = {}
@@ -354,6 +408,8 @@ class Renderer:
         eye = camera.eye()
         view = camera.view()
         px_per_radian = 0.5 * height / math.tan(math.radians(FOV) / 2.0)
+        self.px_per_radian = px_per_radian
+        self.frame_t = t
         bodies = scene.bodies
         self.ctx.fbo.depth_mask = True
         self.ctx.clear(*BACKGROUND, 1.0)
@@ -477,10 +533,12 @@ class Renderer:
         self.ctx.enable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
         self.ctx.disable(moderngl.BLEND)
         self.ctx.depth_func = "<="
+        eye = camera.eye()
         self.textured.set(view=view, proj=self.proj, gamma=int(self.gamma), falloff=int(self.falloff),
-                          exposure=float(exposure), light_pos=light, night=NIGHT)
+                          exposure=float(exposure), light_pos=light, night=NIGHT, eye_pos=eye)
         for _, body, rel in spheres:
-            self.draw_body(body, rel, t, exposure)
+            near = body.radius_eq / max(float(np.linalg.norm(rel - eye)), 1e-9) * self.px_per_radian > FINE_SPHERE_PX
+            self.draw_body(body, rel, t, exposure, fine=near)
             if self.demo_ready and body is camera.body:
                 self.textured.set(ring_count=0)
                 self.draw_mesh(self.sphere, translate(rel) @ scale(EARTH_CORE_RADIUS_KM), use_tex=0,
@@ -490,7 +548,7 @@ class Renderer:
                 self.draw_rings(body, rel)
         self.ctx.disable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
 
-    def draw_body(self, body, rel, t, exposure):
+    def draw_body(self, body, rel, t, exposure, fine=False):
         model = translate(rel) @ body.shape(t)
         unlit = 1 if body.kind == "star" else 0
         emit = exposure / (body.radius_eq ** 2) if unlit else 1.0
@@ -502,6 +560,8 @@ class Renderer:
         else:
             self.textured.set(star_fx=0)
         mesh, texture = self.assets_for(body)
+        if fine and mesh is self.sphere:
+            mesh = self.fine_sphere()
         if texture is not None:
             texture.use(0)
             self.draw_mesh(mesh, model, use_tex=1, unlit=unlit, emit=emit, gain=self.gains.get(body.name, 1.0))
@@ -542,6 +602,12 @@ class Renderer:
             log.debug("%s ring band %s: annulus %.6g to %.6g km, optical depth %g", name, band.name, band.inner,
                       band.outer, band.optical_depth)
         return self.ring_meshes[key]
+
+    def fine_sphere(self):
+        if self.fine is None:
+            self.fine = self.textured.mesh(textured_sphere(FINE_SPHERE_LAT, FINE_SPHERE_LON))
+            log.info("fine sphere built for close views: %d triangles", 2 * FINE_SPHERE_LAT * FINE_SPHERE_LON)
+        return self.fine
 
     def draw_mesh(self, mesh, model, **kw):
         self.textured.draw(mesh, model, **kw)
@@ -631,9 +697,12 @@ class Renderer:
         if disc_px > max(width, height):
             return
         try:
-            setu(self.glow_prog, u_center=(float(clip[0] / clip[3]), float(clip[1] / clip[3])),
-                 u_radius=(2.0 * glow_px / width, 2.0 * glow_px / height), u_color=GLOW_COLOR,
-                 u_strength=GLOW_STRENGTH * self.glow_gain())
+            centre = np.array([clip[0] / clip[3], clip[1] / clip[3]])
+            reach = np.array([2.0 * glow_px / width, 2.0 * glow_px / height])
+            setu(self.glow_prog, u_center=tuple(float(v) for v in centre), u_radius=tuple(float(v) for v in reach),
+                 u_color=GLOW_COLOR, u_strength=GLOW_STRENGTH * self.glow_gain(), u_time=float(self.fx_time % 100000.0),
+                 u_disc=float(disc_px / glow_px), u_fx=int(self.star_fx),
+                 u_flare=self.flare_plume(star, local, view, centre, reach, disc_px / glow_px))
             self.ctx.disable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
             self.ctx.enable(moderngl.BLEND)
             self.ctx.blend_func = moderngl.ONE, moderngl.ONE
@@ -643,6 +712,20 @@ class Renderer:
         except Exception:
             self.extras_failed.add("glow")
             log.exception("the glow around %s failed to draw; it is off from now on", star.name)
+
+    def flare_plume(self, star, local, view, centre, reach, disc):
+        if not self.star_fx or self.flare[3] <= 0.0 or not star.has_size:
+            return (0.0, 0.0, 0.0)
+        world = star.orientation(self.frame_t)[:3, :3] @ np.asarray(self.flare[:3], dtype=float)
+        clip = self.proj @ np.asarray(view, dtype=float) @ np.append(local + star.radius_eq * world, 1.0)
+        if clip[3] <= 0.0:
+            return (0.0, 0.0, 0.0)
+        offset = (clip[:2] / clip[3] - centre) / reach
+        length = float(np.linalg.norm(offset))
+        if length <= 0.0:
+            return (0.0, 0.0, 0.0)
+        edge = min(max((length / max(disc, 1e-9) - 0.3) / 0.65, 0.0), 1.0)
+        return (float(offset[0] / length), float(offset[1] / length), float(self.flare[3] * edge * edge * (3.0 - 2.0 * edge)))
 
     def cap_for(self, half_angle):
         key = round(float(half_angle), 3)

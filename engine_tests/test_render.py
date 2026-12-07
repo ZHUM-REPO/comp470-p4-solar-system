@@ -129,8 +129,15 @@ class LookTests(RenderCase):
         scene = support.small_scene({"Sun", "Earth"})
         camera = FocusCamera()
         camera.focus(scene.get("Sun"), 3.0)
-        pixels = self.frame(scene, camera)
+        self.renderer.star_fx = False
+        try:
+            pixels = self.frame(scene, camera)
+        finally:
+            self.renderer.star_fx = True
         self.assertIn("Sun", self.renderer.textures)
+        live = self.frame(scene, camera)[HEIGHT // 2 - 40:HEIGHT // 2 + 40, WIDTH // 2 - 40:WIDTH // 2 + 40]
+        live = live.reshape(-1, 3).astype(float).mean(axis=0)
+        self.assertTrue(live[0] > live[1] > live[2])
         disc = pixels[HEIGHT // 2 - 40:HEIGHT // 2 + 40, WIDTH // 2 - 40:WIDTH // 2 + 40].reshape(-1, 3).mean(axis=0)
         sun_map = np.asarray(Image.open(assets.texture_path("Sun")).convert("RGB"), dtype=float)
         np.testing.assert_allclose(disc, sun_map.reshape(-1, 3).mean(axis=0), atol=25)

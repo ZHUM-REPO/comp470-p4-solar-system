@@ -34,7 +34,7 @@ void main(){
 FRAGMENT_SHADER = """
 #version 330
 in vec3 v_pos; in vec3 v_nrm; in vec2 v_uv; in vec3 v_obj;
-uniform int star_fx; uniform float fx_time;
+uniform int star_fx; uniform float fx_time; uniform vec3 eye_pos;
 uniform int spot_count; uniform vec4 spots[MAX_SPOTS]; uniform vec4 flare; uniform float edge_fade;
 uniform sampler2D tex; uniform int use_tex; uniform vec3 color;
 uniform int gamma; uniform int unlit; uniform int two_sided; uniform float emit; uniform float alpha; uniform float gain;
@@ -85,14 +85,48 @@ float vnoise(vec3 x){
     return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
 }
 
-vec3 live_surface(vec3 base, vec3 p){
+vec3 hash33(vec3 p){
+    p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6)));
+    return fract(sin(p) * 43758.5453);
+}
+
+vec2 granules(vec3 x, float t){
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    float d1 = 8.0;
+    float d2 = 8.0;
+    for (int k = 0; k < 27; k++){
+        vec3 o = vec3(float(k % 3), float((k / 3) % 3), float(k / 9)) - 1.0;
+        vec3 h = hash33(i + o);
+        vec3 q = o + 0.5 + 0.36 * sin(t * (0.25 + 0.35 * h) + 6.2832 * h) - f;
+        float d = dot(q, q);
+        if (d < d1){ d2 = d1; d1 = d; } else if (d < d2){ d2 = d; }
+    }
+    return sqrt(vec2(d1, d2));
+}
+
+vec3 sun_palette(float v){
+    vec3 dark = vec3(0.30, 0.04, 0.0);
+    vec3 mid = vec3(0.92, 0.36, 0.03);
+    vec3 bright = vec3(1.0, 0.80, 0.34);
+    return v < 0.5 ? mix(dark, mid, v * 2.0) : mix(mid, bright, v * 2.0 - 1.0);
+}
+
+vec3 live_surface(vec3 p, float mu){
     float t = fx_time;
     vec3 drift = vec3(0.021, 0.017, -0.013) * t;
-    vec3 warp = vec3(vnoise(p * 6.0 + drift), vnoise(p * 6.0 + drift + 17.3), vnoise(p * 6.0 - drift + 31.7)) - 0.5;
-    float grain = vnoise(p * 40.0 + 3.0 * warp + vec3(0.0, 0.0, 0.35 * t));
-    float cells = vnoise(p * 14.0 + 1.5 * warp - vec3(0.05 * t));
-    float patches = vnoise(p * 3.0 + 0.5 * drift);
-    vec3 c = base * (0.60 + 0.44 * grain + 0.20 * cells + 0.12 * patches);
+    vec3 warp = vec3(vnoise(p * 5.0 + drift), vnoise(p * 5.0 + drift + 17.3), vnoise(p * 5.0 - drift + 31.7)) - 0.5;
+    vec3 x = p * 46.0 + 1.2 * warp;
+    float detail = clamp(1.6 - 2.0 * length(fwidth(x)), 0.0, 1.0);
+    vec2 g = granules(x, t);
+    float cell = mix(smoothstep(0.0, 0.5, g.y - g.x), 1.0 - smoothstep(0.0, 0.8, g.x), 0.45);
+    vec2 g2 = granules(x * 2.3 + 11.7, 1.4 * t);
+    float fine = smoothstep(0.0, 0.5, g2.y - g2.x);
+    float granule = mix(0.62, 0.34 + 0.52 * cell + 0.14 * fine, detail);
+    vec2 s = granules(p * 8.0 + 0.5 * warp, 0.15 * t);
+    float network = 0.86 + 0.14 * smoothstep(0.0, 0.35, s.y - s.x);
+    float patches = 0.92 + 0.16 * vnoise(p * 3.0 + 0.5 * drift);
+    float v = granule * network * patches * (0.22 + 0.78 * pow(mu, 0.6));
     float shade = 1.0;
     for (int i = 0; i < spot_count; i++){
         float a = acos(clamp(dot(p, spots[i].xyz), -1.0, 1.0));
@@ -100,14 +134,14 @@ vec3 live_surface(vec3 base, vec3 p){
         float rough = 0.85 + 0.3 * vnoise(p * 60.0 + float(i) * 7.1);
         float penumbra = 1.0 - smoothstep(0.55 * r, r * rough, a);
         float umbra = 1.0 - smoothstep(0.25 * r, 0.45 * r, a);
-        shade = min(shade, 1.0 - 0.38 * penumbra - 0.5 * umbra);
+        shade = min(shade, 1.0 - 0.5 * penumbra - 0.42 * umbra);
     }
-    c *= shade;
+    vec3 c = sun_palette(clamp(v * shade, 0.0, 1.0)) * (0.2 + 0.8 * shade);
     if (flare.w > 0.0){
         float a = acos(clamp(dot(p, flare.xyz), -1.0, 1.0));
-        float core = exp(-pow(a / 0.035, 2.0));
-        float halo = exp(-pow(a / 0.12, 2.0));
-        c += flare.w * (vec3(1.0, 0.97, 0.9) * 4.0 * core + vec3(1.0, 0.8, 0.5) * 0.8 * halo);
+        float core = exp(-pow(a / 0.07, 2.0));
+        float halo = exp(-pow(a / 0.30, 2.0));
+        c += flare.w * (vec3(1.0, 0.97, 0.92) * 5.0 * core + vec3(1.0, 0.78, 0.45) * 1.4 * halo);
     }
     return c;
 }
@@ -118,7 +152,11 @@ void main(){
     vec4 texel = use_tex == 1 ? texture(tex, v_uv) : vec4(color, 1.0);
     vec3 base = gain * (gamma == 1 ? pow(texel.rgb, vec3(2.2)) : texel.rgb);
     vec3 c;
-    if (unlit == 1) c = (star_fx == 1 ? live_surface(base, normalize(v_obj)) : base) * emit;
+    if (unlit == 1 && star_fx == 1){
+        float mu = clamp(dot(N, normalize(eye_pos - v_pos)), 0.0, 1.0);
+        c = vec3(1.0) - exp(-1.8 * live_surface(normalize(v_obj), mu) * emit);
+    }
+    else if (unlit == 1) c = base * emit;
     else {
         vec3 L = light_pos - v_pos;
         float d2 = dot(L, L);
@@ -369,7 +407,7 @@ class Textured:
         self.prog = ctx.program(vertex_shader=VERTEX_SHADER, fragment_shader=FRAGMENT_SHADER)
         setu(self.prog, tex=0, use_tex=0, color=(0.8, 0.8, 0.8), gamma=1, unlit=0, two_sided=0, emit=1.0,
              alpha=1.0, gain=1.0, exposure=1.0, falloff=1, night=0.0, ring_count=0, shadow_sphere=0, light_pos=(0.0, 0.0, 0.0))
-        setu(self.prog, star_fx=0, fx_time=0.0, spot_count=0, spots=np.zeros((MAX_SPOTS, 4)), flare=(0.0, 0.0, 0.0, 0.0),
+        setu(self.prog, star_fx=0, fx_time=0.0, eye_pos=(0.0, 0.0, 0.0), spot_count=0, spots=np.zeros((MAX_SPOTS, 4)), flare=(0.0, 0.0, 0.0, 0.0),
              edge_fade=0.0)
         log.info("texture program compiled, up to %d ring bands per planet and %d sunspots", MAX_RING_BANDS, MAX_SPOTS)
 

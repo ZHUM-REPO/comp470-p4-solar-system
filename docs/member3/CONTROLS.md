@@ -31,7 +31,7 @@ What is on screen:
 
 ZZ asked for a Universe Sandbox-style time bar and body panel, a real-time start and finer speed steps, and made these changes to this part:
 
-- **Speeds (`sandbox.py`):** `SPEED_UNITS` builds `SPEEDS` in steps of 1-2-5 per unit, from 1 s/s to 10 years/s (26 steps; a month is 1/12 of the 365.25-day year). `DEFAULT_SPEED` is now 1 s/s (real time), it was 1 day/s. `rate_text()` shows the speed with its multiplier, e.g. "2 days/s (×172,800)", and `speed_text()` adds "paused, " in front when paused. `speed_index(label)` finds a speed by its label. `date_text(seconds=True)` adds the seconds.
+- **Speeds (`sandbox.py`):** `SPEED_UNITS` builds `SPEEDS` in steps of 1-2-5 per unit, from 1 s/s to 10 years/s (26 steps; a month is 1/12 of the 365.25-day year). `DEFAULT_SPEED` was 1 day/s, then 1 s/s (real time) from 6 December, and is 1 day/s again since 7 December, when ZZ asked for it. `rate_text()` shows the speed with its multiplier, e.g. "2 days/s (×172,800)", and `speed_text()` adds "paused, " in front when paused. `speed_index(label)` finds a speed by its label. `date_text(seconds=True)` adds the seconds.
 - **Panels:** with `ui_panels` on (set by `main.py`), the info panel and the date line are drawn by ZZ's `ui.py` instead (time bar at the top, body panel at the right, with clickable buttons). Off, everything looks as before.
 - **`hud.py`:** `Hud.draw_rows()` draws ready-made rectangles and text, so `ui.py` uses this module's glyph atlas and shader.
 - **Tests:** `make()` in `tests/test_sandbox.py` sets 1 day/s explicitly, so the existing time tests keep their meaning; new tests cover the real-time default, the speed steps, the multiplier text and the `ui_panels` switch.
@@ -55,3 +55,10 @@ ZZ then asked for R and the time bar's Reverse button to restart the whole simul
 
 - **R (`sandbox.py`):** R is no longer a sandbox key: it left `KEYS`, `HELP` and `on_key()`. ZZ's `main.py` now handles R and the Restart button, which put everything back as at launch after a second press within 3 s. `TimeControl.reverse()` stays, because Member 4's data check calls it.
 - **Tests:** `test_reverse_runs_backwards_and_retraces` and `test_speed_text_shows_unit_and_multiplier` call `time.reverse()` directly, and the first also checks that the sandbox no longer takes R.
+
+On 7 December ZZ asked for the program to start at 1 day/s and asked whether the repeated trail lines in the log were intended. These changes followed:
+
+- **Start speed (`sandbox.py`):** `DEFAULT_SPEED` is the index of "1 day" in `SPEEDS`.
+- **Trail log (`trails.py`):** a body whose trail is cleared because it moved more than half its distance to its parent in one frame is logged once, in one line per frame that lists the bodies newly cleared, and not again until it has drawn normally for `TRAIL_CALM_FRAMES` (120) frames. Before, frame-time jitter let a fast moon's trail draw for a frame and clear again, so the same line came back every few frames for dozens of moons. Clearing the trail itself is unchanged and intended: at those speeds such a moon goes round its planet several times a second.
+- **Tests:** `test_default_speed_is_one_day_per_second` replaces the real-time default test in `tests/test_sandbox.py`, and `test_a_too_fast_body_is_logged_once_while_its_steps_flicker` in `tests/test_trails_hud.py` covers the log.
+

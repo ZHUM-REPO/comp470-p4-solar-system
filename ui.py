@@ -24,6 +24,7 @@ PANEL_MAX_FRACTION = 0.42
 PANEL_BUTTON_H = 28
 TOOLTIP_GAP = 6
 TOOLTIP_PAD = 4
+FPS_PAD = 6
 RESTART_CONFIRM_S = 3.0
 START_TEXT = f"{bodies.START_EPOCH.day} {bodies.START_EPOCH:%b %Y}"
 
@@ -49,7 +50,12 @@ ACTIONS = {
     "mass_up": (glfw.KEY_M, 0, "Multiply the mass by 10 (M)"),
     "mass_down": (glfw.KEY_M, glfw.MOD_SHIFT, "Divide the mass by 10 (Shift+M)"),
     "delete": (glfw.KEY_DELETE, 0, "Delete this body (Delete or X)"),
+    "scenarios": (None, 0, "What-if scenarios, vsync, and the way back to the original"),
+    "original": (None, 0, f"Back to the original solar system on {START_TEXT}, right away"),
+    "vsync": (None, 0, "Vsync on: the frame rate follows your screen. Off: it can go higher"),
 }
+
+MENU_ITEMS = ["original", "vsync"]
 
 PANEL_BUTTONS = [("mass_up", "Mass ×10"), ("mass_down", "Mass ×0.1"), ("delete", "Delete")]
 
@@ -144,6 +150,10 @@ class UIBuilder(hud.QuadBuilder):
 
 
 def draw_icon(out, icon, cx, cy, colour):
+    if icon == "menu_down":
+        out.tri((cx - 5, cy - 3), (cx + 5, cy - 3), (cx, cy + 3), colour)
+    elif icon == "menu_up":
+        out.tri((cx - 5, cy + 3), (cx + 5, cy + 3), (cx, cy - 3), colour)
     if icon == "play":
         out.tri((cx - 5, cy - 8), (cx - 5, cy + 8), (cx + 8, cy), colour)
     elif icon == "pause":
@@ -161,6 +171,11 @@ class ControlUI:
     def __init__(self):
         self.buttons = []
         self.panels = []
+        self.panel_raised = False
+        self.menu_open = False
+        self.vsync = False
+        self.fps = None
+        self.fps_rect = None
         self.hover = None
         self.pressed = None
         self.captured = False
@@ -180,6 +195,8 @@ class ControlUI:
         out = UIBuilder(atlas)
         buttons, panels = [], []
         self.time_bar(out, box, atlas, width, buttons, panels)
+        self.scenarios_menu(out, atlas, panels[-1], buttons, panels)
+        self.fps_rect = self.fps_counter(out, atlas, width, height)
         if box.show_panel and not box.show_help:
             self.body_panel(out, box, atlas, width, height, buttons, panels)
         self.buttons, self.panels = buttons, panels
@@ -234,6 +251,45 @@ class ControlUI:
         buttons.append(Button("restart", (x, top, x + restart_w, top + BUTTON_H), label="Restart",
                               active=self.restart_armed))
 
+    def menu_label(self, name):
+        if name == "vsync":
+            return f"Vsync: {'on' if self.vsync else 'off'}"
+        return {"original": "Original solar system"}.get(name, name)
+
+    def scenarios_menu(self, out, atlas, bar, buttons, panels):
+        label = "Scenarios   "
+        w = atlas.text_width(label) + 2 * PAD
+        x0, y0 = MARGIN, MARGIN + (BAR_H - BUTTON_H) / 2
+        if x0 + w + GAP > bar[0]:
+            y0 = bar[3] + GAP
+        button = Button("scenarios", (x0, y0, x0 + w, y0 + BUTTON_H), label=label, active=self.menu_open)
+        buttons.append(button)
+        panels.append(button.rect)
+        if not self.menu_open:
+            return
+        labels = [self.menu_label(name) for name in MENU_ITEMS]
+        item_w = max(atlas.text_width(text) for text in labels) + 2 * PAD
+        top = button.rect[3] + GAP
+        rect = (x0, top, x0 + item_w + 2 * PAD, top + 2 * PAD + len(labels) * PANEL_BUTTON_H + (len(labels) - 1) * GAP)
+        out.frame(rect, PANEL, BORDER)
+        panels.append(rect)
+        y = top + PAD
+        for name, text in zip(MENU_ITEMS, labels):
+            buttons.append(Button(name, (x0 + PAD, y, x0 + PAD + item_w, y + PANEL_BUTTON_H), label=text,
+                                  active=name == "vsync" and self.vsync))
+            y += PANEL_BUTTON_H + GAP
+
+    def fps_counter(self, out, atlas, width, height):
+        if self.fps is None:
+            return None
+        text = f"{self.fps:.0f} fps"
+        w = atlas.text_width("0000 fps") + 2 * FPS_PAD
+        h = atlas.line_height + 2 * FPS_PAD
+        rect = (width - MARGIN - w, height - MARGIN - h, width - MARGIN, height - MARGIN)
+        out.frame(rect, PANEL, BORDER)
+        out.text(rect[2] - FPS_PAD - atlas.text_width(text), rect[1] + FPS_PAD, text, TEXT)
+        return rect
+
     def body_panel(self, out, box, atlas, width, height, buttons, panels):
         lines, header = panel_lines(box)
         labels = [label for _, label in PANEL_BUTTONS]
@@ -244,9 +300,10 @@ class ControlUI:
         x1 = width - MARGIN
         x0 = x1 - w
         y0 = MARGIN + BAR_H + PANEL_TOP_GAP
-        floor = height - MARGIN
+        floor = height - MARGIN if self.fps_rect is None else self.fps_rect[1] - GAP
         status = status_box(box, atlas, width, height)
         raised = status is not None and status[2] + GAP > x0
+        self.panel_raised = raised
         if raised:
             floor = status[1] - GAP
         room = floor - y0 - 2 * PAD - GAP - PANEL_BUTTON_H
@@ -305,12 +362,17 @@ class ControlUI:
             draw_icon(out, button.icon, cx, cy, colour)
         else:
             out.text(cx - atlas.text_width(button.label) / 2, cy - atlas.line_height / 2 + 1, button.label, colour)
+        if button.name == "scenarios":
+            draw_icon(out, "menu_up" if self.menu_open else "menu_down", x1 - PAD - 8, cy, colour)
 
     def tooltip(self, out, atlas, width, height):
         button = self.button_at(self.hover)
         if button is None:
             return
         text = ACTIONS[button.name][2]
+        if button.name == "vsync":
+            text = "Vsync is on: click to let the frame rate go higher" if self.vsync else \
+                "Vsync is off: click to follow your screen's refresh rate"
         if button.name == "restart" and self.restart_armed:
             text = f"Click again to restart from {START_TEXT}"
         if not button.enabled and button.reason:
@@ -332,6 +394,10 @@ class ControlUI:
 
     def press(self, xy):
         if not self.contains(xy):
+            if self.menu_open:
+                self.menu_open = False
+                log.debug("scenarios menu closed by a click outside it")
+                return True
             return False
         button = self.button_at(xy)
         self.pressed = button.name if button is not None and button.enabled else None

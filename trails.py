@@ -6,6 +6,8 @@ log = logging.getLogger(__name__)
 TRAIL_POINTS = 360
 MIN_STEP = 0.02
 MAX_STEP = 0.5
+TRAIL_CALM_FRAMES = 120
+TRAIL_LOG_NAMES = 8
 TRAIL_ALPHA = 0.85
 
 LINE_VERTEX_SHADER = """
@@ -67,6 +69,7 @@ class Trail:
 class TrailStore:
     def __init__(self, max_points=TRAIL_POINTS, min_step=MIN_STEP, max_step=MAX_STEP):
         self.max_points = max_points
+        self.fast_names = {}
         self.min_step = min_step
         self.max_step = max_step
         self.trails = {}
@@ -100,12 +103,22 @@ class TrailStore:
         rel = local[idx]
         r = np.linalg.norm(rel, axis=1)
         step = np.linalg.norm(rel - lasts[idx], axis=1) / np.where(r > 0.0, r, np.inf)
+        newly = []
         for k in idx[step > self.max_step]:
             trail = found[k]
-            if not trail.too_fast:
-                log.info("trail of %s reset: it moved too far in one frame", names[k])
+            if names[k] not in self.fast_names:
+                newly.append(names[k])
+            self.fast_names[names[k]] = 0
             trail.reset(local[k])
             trail.too_fast = True
+        if newly:
+            log.info("trails cleared for %d bodies that move too far in one frame at this speed: %s%s", len(newly),
+                     ", ".join(newly[:TRAIL_LOG_NAMES]), " ..." if len(newly) > TRAIL_LOG_NAMES else "")
+        for name in list(self.fast_names):
+            self.fast_names[name] += 1
+            if self.fast_names[name] > TRAIL_CALM_FRAMES:
+                del self.fast_names[name]
+                log.debug("trail of %s draws again", name)
         for k in idx[(step >= self.min_step) & (step <= self.max_step)]:
             trail = found[k]
             trail.append(local[k])

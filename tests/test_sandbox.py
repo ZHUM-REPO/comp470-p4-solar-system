@@ -46,11 +46,11 @@ class Recorder:
 
 
 class TimeTests(unittest.TestCase):
-    def test_default_speed_is_real_time(self):
+    def test_default_speed_is_one_day_per_second(self):
         records, states, epoch = load_demo()
         sb = Sandbox(FakePhysics(records, states), records, epoch)
-        self.assertEqual(sb.time.rate, 1.0)
-        self.assertEqual(sb.time.speed_text(), "1 s/s (×1)")
+        self.assertEqual(sb.time.rate, sandbox.DAY_S)
+        self.assertEqual(sb.time.speed_text(), "1 day/s (×86,400)")
 
     def test_one_day_per_second(self):
         sb, _, _ = make()
