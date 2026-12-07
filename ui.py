@@ -50,7 +50,7 @@ ACTIONS = {
     "mass_up": (glfw.KEY_M, 0, "Multiply the mass by 10 (M)"),
     "mass_down": (glfw.KEY_M, glfw.MOD_SHIFT, "Divide the mass by 10 (Shift+M)"),
     "delete": (glfw.KEY_DELETE, 0, "Delete this body (Delete or X)"),
-    "scenarios": (None, 0, "What-if scenarios, vsync, and the way back to the original"),
+    "scenarios": (None, 0, "What-if scenarios and the way back to the original"),
     "original": (None, 0, f"Back to the original solar system on {START_TEXT}, right away"),
     "vsync": (None, 0, "Vsync on: the frame rate follows your screen. Off: it can go higher"),
     "black_hole": (None, 0, "Same mass, event horizon radius 2GM/c\u00b2 (NASA): orbits stay, starlight bends"),
@@ -62,7 +62,7 @@ ACTIONS = {
 }
 
 MENU_ITEMS = ["original", "black_hole", "jupiter_star", "sun_vanishes", "sun_double", "visitor_star",
-              "jupiter_planet", "vsync"]
+              "jupiter_planet"]
 MENU_LABELS = {"original": "Original solar system", "black_hole": "The Sun becomes a black hole",
                "jupiter_star": "Jupiter becomes a second Sun", "sun_vanishes": "The Sun vanishes",
                "sun_double": "Twice the Sun's mass", "visitor_star": "A star flies through",
@@ -294,6 +294,12 @@ class ControlUI:
         buttons.append(button)
         panels.append(button.rect)
         if not self.menu_open:
+            text = self.menu_label("vsync")
+            top = button.rect[3] + GAP
+            vsync = Button("vsync", (x0, top, x0 + max(w, atlas.text_width(text) + 2 * PAD), top + BUTTON_H), label=text,
+                           active=self.vsync)
+            buttons.append(vsync)
+            panels.append(vsync.rect)
             return
         labels = [self.menu_label(name) for name in MENU_ITEMS]
         item_w = max(atlas.text_width(text) for text in labels) + 2 * PAD
@@ -305,7 +311,7 @@ class ControlUI:
         for name, text in zip(MENU_ITEMS, labels):
             enabled, reason = menu_state(box, name)
             buttons.append(Button(name, (x0 + PAD, y, x0 + PAD + item_w, y + PANEL_BUTTON_H), label=text,
-                                  active=name == "vsync" and self.vsync, enabled=enabled, reason=reason))
+                                  enabled=enabled, reason=reason))
             y += PANEL_BUTTON_H + GAP
 
     def fps_counter(self, out, box, atlas, width, height):

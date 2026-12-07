@@ -21,7 +21,7 @@ python main.py
 
 If `python` is not found, use `python3` on macOS and Linux, or `py` on Windows.
 
-Options: `python main.py --fps 0` removes the 360 fps cap, `--fps 144` sets another one, and `--vsync` starts with vsync on (it is also in the Scenarios menu).
+Options: `python main.py --fps 0` removes the 360 fps cap, `--fps 144` sets another one, and `--vsync` starts with vsync on (the Vsync button under Scenarios switches it too).
 
 `requirements.txt` asks for the package versions the project was tested with, plus limits that keep pip from having to compile anything (PyPI file lists, read 2026-12-06):
 
@@ -66,7 +66,8 @@ The same list is on screen when you press H.
 | I | Body panel on / off |
 | H | Show / hide the controls list |
 | F | The Sun's live surface (boiling granulation, darker edge, moving corona and loops at the edge), sunspots, flares and CMEs on / off |
-| Scenarios (top left) | Opens a menu of what-ifs. Each one takes effect at once, and the status bar says what follows. **Original solar system** puts everything back as at the start. **The Sun becomes a black hole** of the same mass, 5.9 km across: the planets keep their orbits, but nothing shines. The view moves to 12 km from it, where the background stars bend round it; zoom out to see the rest. The other items leave the view where it is. **Jupiter becomes a second Sun**, with the Sun's mass, size and light; its moons are swallowed at once. **The Sun vanishes**: its gravity and light are gone, and the planets fly off. **Twice the Sun's mass** shrinks every orbit into an ellipse. **A star flies through** and **A second Jupiter at 3 AU** are Member 3's presets: a star as heavy as the Sun that starts 150 AU out at 25 km/s, and a planet as heavy as Jupiter on a circular orbit. **Vsync** switches vsync on or off: off by default, so the frame rate can go up to 360 fps; on, it follows your screen's refresh rate. A greyed item does not apply now, and hovering it says why. |
+| Scenarios (top left) | Opens a menu of what-ifs. Each one takes effect at once, and the status bar says what follows. **Original solar system** puts everything back as at the start. **The Sun becomes a black hole** of the same mass, 5.9 km across: the planets keep their orbits, but nothing shines. The view moves to 12 km from it, where the background stars bend round it; zoom out to see the rest. The other items leave the view where it is. **Jupiter becomes a second Sun**, with the Sun's mass, size and light; its moons are swallowed at once. **The Sun vanishes**: its gravity and light are gone, and the planets fly off. **Twice the Sun's mass** shrinks every orbit into an ellipse. **A star flies through** and **A second Jupiter at 3 AU** are Member 3's presets: a star as heavy as the Sun that starts 150 AU out at 25 km/s, and a planet as heavy as Jupiter on a circular orbit. A greyed item does not apply now, and hovering it says why. |
+| Vsync (under Scenarios) | Switches vsync on or off: off by default, so the frame rate can go up to 360 fps; on, it follows your screen's refresh rate. The button sits just below Scenarios and is covered while the Scenarios menu is open. |
 | G | Lighting: gamma-correct / naive |
 | L | Sunlight: inverse-square fall-off / flat |
 | O | Ring optical depth shown ×1 / ×100 / ×10,000 (makes the faint rings visible) |

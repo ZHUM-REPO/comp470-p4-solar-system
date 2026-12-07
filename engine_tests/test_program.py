@@ -132,7 +132,7 @@ class StartTests(ProgramCase):
         self.assertIn(self.explorer.camera.body.name, self.explorer.title())
         self.assertIn("lighting gamma-correct", self.explorer.title())
         names = [button.name for button in self.explorer.ui.buttons]
-        self.assertEqual(names, ["slower", "pause", "faster", "restart", "scenarios", "mass_up", "mass_down", "delete"])
+        self.assertEqual(names, ["slower", "pause", "faster", "restart", "scenarios", "vsync", "mass_up", "mass_down", "delete"])
 
     def test_positions_stay_equal_to_the_sandbox_while_time_runs(self):
         self.frames(20)
@@ -485,16 +485,26 @@ class UITests(ProgramCase):
         explorer.vsync_switch = switched.append
         try:
             self.frames(2, explorer=explorer)
-            self.assertNotIn("vsync", [b.name for b in explorer.ui.buttons])
+            buttons = {b.name: b for b in explorer.ui.buttons}
+            scenarios, vsync = buttons["scenarios"], buttons["vsync"]
+            self.assertEqual((vsync.label, vsync.active), ("Vsync: off", False))
+            self.assertEqual(vsync.rect[0], scenarios.rect[0])
+            self.assertEqual(vsync.rect[1], scenarios.rect[3] + ui.GAP)
+            self.assertIn(vsync.rect, explorer.ui.panels)
             self.click("scenarios", explorer)
             self.assertTrue(explorer.ui.menu_open)
             self.assertEqual([b.label for b in explorer.ui.buttons if b.name in ui.MENU_ITEMS],
-                             [ui.MENU_LABELS[name] for name in ui.MENU_ITEMS[:-1]] + ["Vsync: off"])
+                             [ui.MENU_LABELS[name] for name in ui.MENU_ITEMS])
+            self.assertNotIn("vsync", [b.name for b in explorer.ui.buttons])
+            self.click("scenarios", explorer)
+            self.assertFalse(explorer.ui.menu_open)
             self.click("vsync", explorer)
             self.assertEqual(switched, [True])
             self.assertTrue(explorer.vsync and explorer.ui.vsync)
-            self.assertFalse(explorer.ui.menu_open)
             self.assertIn("vsync on", explorer.sandbox.message)
+            self.frames(1, explorer=explorer)
+            vsync = next(b for b in explorer.ui.buttons if b.name == "vsync")
+            self.assertEqual((vsync.label, vsync.active), ("Vsync: on", True))
             box = explorer.sandbox
             self.frames(10, dt=0.1, explorer=explorer)
             self.assertFalse(box.time.date_text().startswith("2025-01-01"))
