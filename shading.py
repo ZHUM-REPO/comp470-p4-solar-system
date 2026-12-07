@@ -34,7 +34,7 @@ void main(){
 FRAGMENT_SHADER = """
 #version 330
 in vec3 v_pos; in vec3 v_nrm; in vec2 v_uv; in vec3 v_obj;
-uniform int star_fx; uniform float fx_time; uniform vec3 eye_pos;
+uniform int star_fx; uniform float fx_time; uniform vec3 eye_pos; uniform vec3 light_pos2; uniform int light_count;
 uniform int spot_count; uniform vec4 spots[MAX_SPOTS]; uniform vec4 flare; uniform float edge_fade;
 uniform sampler2D tex; uniform int use_tex; uniform vec3 color;
 uniform int gamma; uniform int unlit; uniform int two_sided; uniform float emit; uniform float alpha; uniform float gain;
@@ -146,6 +146,15 @@ vec3 live_surface(vec3 p, float mu){
     return c;
 }
 
+float light_from(vec3 lp, vec3 N){
+    vec3 L = lp - v_pos;
+    float d2 = dot(L, L);
+    L *= inversesqrt(d2);
+    float nl = two_sided == 1 ? abs(dot(N, L)) : max(dot(N, L), 0.0);
+    float irradiance = falloff == 1 ? exposure / d2 : 1.0;
+    return nl * irradiance * ring_transmission(v_pos, lp) * sphere_shadow(v_pos, lp);
+}
+
 void main(){
     vec3 N = normalize(v_nrm);
     if (!gl_FrontFacing) N = -N;
@@ -158,12 +167,9 @@ void main(){
     }
     else if (unlit == 1) c = base * emit;
     else {
-        vec3 L = light_pos - v_pos;
-        float d2 = dot(L, L);
-        L *= inversesqrt(d2);
-        float nl = two_sided == 1 ? abs(dot(N, L)) : max(dot(N, L), 0.0);
-        float irradiance = falloff == 1 ? exposure / d2 : 1.0;
-        float lit = nl * irradiance * ring_transmission(v_pos, light_pos) * sphere_shadow(v_pos, light_pos);
+        float lit = 0.0;
+        if (light_count > 0) lit += light_from(light_pos, N);
+        if (light_count > 1) lit += light_from(light_pos2, N);
         c = base * (night + lit);
     }
     c = clamp(c, 0.0, 1.0);
@@ -407,7 +413,7 @@ class Textured:
         self.prog = ctx.program(vertex_shader=VERTEX_SHADER, fragment_shader=FRAGMENT_SHADER)
         setu(self.prog, tex=0, use_tex=0, color=(0.8, 0.8, 0.8), gamma=1, unlit=0, two_sided=0, emit=1.0,
              alpha=1.0, gain=1.0, exposure=1.0, falloff=1, night=0.0, ring_count=0, shadow_sphere=0, light_pos=(0.0, 0.0, 0.0))
-        setu(self.prog, star_fx=0, fx_time=0.0, eye_pos=(0.0, 0.0, 0.0), spot_count=0, spots=np.zeros((MAX_SPOTS, 4)), flare=(0.0, 0.0, 0.0, 0.0),
+        setu(self.prog, star_fx=0, fx_time=0.0, eye_pos=(0.0, 0.0, 0.0), light_pos2=(0.0, 0.0, 0.0), light_count=1, spot_count=0, spots=np.zeros((MAX_SPOTS, 4)), flare=(0.0, 0.0, 0.0, 0.0),
              edge_fade=0.0)
         log.info("texture program compiled, up to %d ring bands per planet and %d sunspots", MAX_RING_BANDS, MAX_SPOTS)
 

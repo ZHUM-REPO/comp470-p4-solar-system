@@ -36,8 +36,8 @@ FIELDS = {
     "colour": "colour",
 }
 
-KIND_RANK = {"star": 3, "planet": 2, "asteroid": 1, "moon": 0}
-ALWAYS_LABELLED = ("star", "planet", "asteroid")
+KIND_RANK = {"star": 3, "black hole": 3, "planet": 2, "asteroid": 1, "moon": 0}
+ALWAYS_LABELLED = ("star", "black hole", "planet", "asteroid")
 
 SPEED_UNITS = [
     (1.0, "s", "s", (1, 2, 5, 10, 30)),
@@ -55,6 +55,21 @@ MAX_REAL_DT = 0.1
 
 MASS_STEP = 10.0
 MASS_RATIO_LIMIT = 1e12
+STAR_START_AU = 150.0
+STAR_OFFSET_AU = 20.0
+STAR_SPEED_KM_S = 25.0
+NEW_PLANET_ORBIT_AU = 3.0
+PRESET_SPACING_DEG = 137.50776
+PRESET_CLEARANCE_KM = 1e6
+PRESET_TRIES = 64
+PRESET_SOURCE = "scenario choices for the sandbox, not measurements; GM, radius and rotation are copied from the loaded template record"
+
+PRESETS = {
+    "star": {"label": "Sun-mass star passing through", "template": "Sun", "name": "Visitor star", "kind": "star",
+             "colour": (1.0, 0.55, 0.35)},
+    "jupiter": {"label": "Jupiter-mass planet at 3 AU", "template": "Jupiter", "name": "Jupiter-mass planet",
+                "kind": "planet", "colour": (0.55, 0.85, 1.0)},
+}
 
 MAX_ARROWS = 10
 MAX_LISTED_PULLS = 8
@@ -371,6 +386,7 @@ class Sandbox:
     def __init__(self, physics, records, start_epoch, on_change=None):
         self.physics = physics
         self.records = list(records)
+        self.loaded = {str(field(r, "name")): r for r in self.records}
         self.time = TimeControl(start_epoch)
         self.on_change = on_change
         self.selected = 0
@@ -584,6 +600,112 @@ class Sandbox:
         self.selected = self.index_of[parent_name]
         self.say(f"deleted {name}" + (f"; {len(children)} children now orbit {parent_name}" if children else ""))
         self.emit({"type": "removed", "index": i, "name": name, "parent": parent_name, "children": children})
+        return True
+
+    def remove_index(self, i, why):
+        name = self.names[i]
+        p = int(self.parent_idx[i])
+        if p < 0:
+            log.warning("%s is the root and cannot be removed (%s)", name, why)
+            return False
+        parent_name = self.names[p]
+        keep = self.names[self.selected]
+        children = [self.names[c] for c in self.children[i]]
+        self.physics.remove_body(i)
+        for c in self.children[i]:
+            self.records[c] = clone_record(self.records[c], parent=parent_name)
+        del self.records[i]
+        self.trails.forget(name)
+        self.gm_override.pop(name, None)
+        self.deleted.append(name)
+        self._rebuild()
+        self._prev_local = None
+        self.speeds = np.full(len(self.records), np.nan)
+        self.refresh()
+        self.selected = self.index_of.get(keep, self.index_of[parent_name])
+        log.info("removed %s (%s); %d children now orbit %s", name, why, len(children), parent_name)
+        self.emit({"type": "removed", "index": i, "name": name, "parent": parent_name, "children": children})
+        return True
+
+    def set_body_gm(self, i, gm):
+        name = self.names[i]
+        self.physics.set_gm(i, gm)
+        published = number(self.records[i], "gm")
+        if published and abs(gm / published - 1.0) < 1e-9:
+            self.gm_override.pop(name, None)
+        else:
+            self.gm_override[name] = gm
+        self._pull_cache = {}
+        self.emit({"type": "gm", "index": i, "name": name, "gm": gm})
+
+    def change_body(self, i, why, **changes):
+        name = self.names[i]
+        self.records[i] = clone_record(self.records[i], **changes)
+        self._rebuild()
+        self._pull_cache = {}
+        log.info("%s changed (%s): %s", name, why, ", ".join(f"{k}={v}" for k, v in changes.items()))
+        self.emit({"type": "changed", "index": i, "name": name})
+
+    def unique_name(self, base):
+        if base not in self.index_of:
+            return base
+        k = 2
+        while f"{base} {k}" in self.index_of:
+            k += 1
+        return f"{base} {k}"
+
+    def preset_state(self, key, gm_parent, gm_new, turn=0):
+        if key == "star":
+            pos = np.array([-STAR_START_AU * AU_KM, STAR_OFFSET_AU * AU_KM, 0.0])
+            vel = np.array([STAR_SPEED_KM_S, 0.0, 0.0])
+        else:
+            r = NEW_PLANET_ORBIT_AU * AU_KM
+            v = math.sqrt((gm_parent + gm_new) / r)
+            pos = np.array([r, 0.0, 0.0])
+            vel = np.array([0.0, v, 0.0])
+        a = math.radians(PRESET_SPACING_DEG * turn)
+        c, s = math.cos(a), math.sin(a)
+        spin = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+        return ecliptic_to_world(spin @ pos), ecliptic_to_world(spin @ vel)
+
+    def clear_start(self, root, key, gm_parent, gm_new, base):
+        first = sum(1 for n in self.names if n == base or n.startswith(base + " "))
+        for turn in range(first, first + PRESET_TRIES):
+            state = self.preset_state(key, gm_parent, gm_new, turn)
+            where = self.world[root] + state[0]
+            gap = np.linalg.norm(self.world - where, axis=1)
+            if len(gap) == 0 or gap.min() > PRESET_CLEARANCE_KM:
+                return state
+        return None
+
+    def add_preset(self, key):
+        preset = PRESETS[key]
+        template = self.loaded.get(preset["template"])
+        if template is None:
+            self.say(f"cannot add: no {preset['template']} record to copy its mass and size from")
+            return False
+        gm_new = number(template, "gm")
+        if gm_new is None:
+            self.say(f"cannot add: {preset['template']} has no GM")
+            return False
+        root = self.root_index()
+        name = self.unique_name(preset["name"])
+        record = clone_record(template, name=name, kind=preset["kind"], parent=self.names[root],
+                              colour=preset["colour"])
+        state = self.clear_start(root, key, self.current_gm(root) or 0.0, gm_new, preset["name"])
+        if state is None:
+            self.say(f"cannot add: no free starting point for {preset['label']}")
+            return False
+        result = self.physics.add_body(record, state)
+        index = int(result) if isinstance(result, (int, np.integer)) else len(self.records)
+        self.records.insert(index, record)
+        self._rebuild()
+        self._prev_local = None
+        self.speeds = np.full(len(self.records), np.nan)
+        self.refresh()
+        self.select(index, "added")
+        log.info("added %s: %s (%s)", name, preset["label"], PRESET_SOURCE)
+        self.emit({"type": "added", "index": index, "name": name, "record": record, "state": state})
         return True
 
     def gravity(self, i=None):

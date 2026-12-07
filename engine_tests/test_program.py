@@ -1,6 +1,7 @@
 import contextlib
 import io
 import logging
+import math
 import types
 import unittest
 from unittest import mock
@@ -486,7 +487,7 @@ class UITests(ProgramCase):
             self.click("scenarios", explorer)
             self.assertTrue(explorer.ui.menu_open)
             self.assertEqual([b.label for b in explorer.ui.buttons if b.name in ui.MENU_ITEMS],
-                             ["Original solar system", "Vsync: off"])
+                             [ui.MENU_LABELS[name] for name in ui.MENU_ITEMS[:-1]] + ["Vsync: off"])
             self.click("vsync", explorer)
             self.assertEqual(switched, [True])
             self.assertTrue(explorer.vsync and explorer.ui.vsync)
@@ -508,16 +509,23 @@ class UITests(ProgramCase):
             explorer.sandbox.release()
 
     def test_the_fps_counter_sits_bottom_right_with_the_body_panel_above_it(self):
-        with mock.patch.object(main, "FPS_WINDOW_S", 0.0):
-            self.frames(3)
-        controls = self.explorer.ui
-        self.assertGreater(controls.fps, 0.0)
+        box = self.explorer.sandbox
         width, height = support.SIZE
-        rect = controls.fps_rect
-        self.assertEqual((rect[2], rect[3]), (width - ui.MARGIN, height - ui.MARGIN))
-        body = [p for p in controls.panels if p[2] == width - ui.MARGIN and p[1] > ui.BAR_H]
-        self.assertTrue(body)
-        self.assertLessEqual(body[0][3], rect[1] - ui.GAP)
+        controls = self.explorer.ui
+        for message in ("", "x" * 200):
+            box.say(message)
+            with mock.patch.object(main, "FPS_WINDOW_S", 0.0):
+                self.frames(3)
+            self.assertGreater(controls.fps, 0.0)
+            rect = controls.fps_rect
+            status = ui.status_box(box, controls.hud.atlas, width, height)
+            under = status is not None and status[2] + ui.GAP > rect[0]
+            self.assertEqual((rect[2], rect[3]), (width - ui.MARGIN, status[1] - ui.GAP if under else height - ui.MARGIN))
+            if message:
+                self.assertTrue(under)
+            body = [p for p in controls.panels if p[2] == width - ui.MARGIN and p[1] > ui.BAR_H]
+            self.assertTrue(body)
+            self.assertLessEqual(body[0][3], rect[1] - ui.GAP)
 
     def test_the_frame_cap_and_vsync_options(self):
         self.assertEqual((main.parse_args([]).fps, main.parse_args([]).vsync), (main.MAX_FPS, False))
@@ -560,7 +568,7 @@ class UITests(ProgramCase):
             self.assertEqual(lines[:header - 1], box.info_lines()[:header - 1])
             before = self.frames(1)
             panel = self.explorer.ui.panels[-1]
-            self.assertGreater(panel[3], 0.75 * HEIGHT)
+            self.assertGreater(panel[3], self.explorer.ui.fps_rect[1] - ui.GAP - 3 * self.explorer.ui.hud.atlas.line_height)
             self.assertGreater(int((before[panel[1]:panel[3], panel[0]:panel[2]].min(axis=-1) > 180).sum()), 400)
             box.select(box.index_of["Earth"], "test")
             self.explorer.sync_focus()
@@ -684,6 +692,7 @@ class UITests(ProgramCase):
         explorer = main.Explorer(self.ctx)
         try:
             box = explorer.sandbox
+            box.time.speed_index = 0
             self.frames(1, explorer=explorer)
             self.assertFalse(self.button("delete", explorer).enabled)
             jupiter = box.index_of["Jupiter"]
@@ -1062,6 +1071,208 @@ class SolarEventTests(ProgramCase):
             self.assertAlmostEqual(explorer.renderer.cmes[0][1], solar.AU_KM, delta=50.0)
         finally:
             explorer.sandbox.release()
+
+class ScenarioTests(ProgramCase):
+    def fresh(self):
+        explorer = main.Explorer(self.ctx)
+        self.frames(1, explorer=explorer)
+        return explorer
+
+    def test_the_sun_becomes_a_black_hole_of_the_same_mass(self):
+        explorer = self.fresh()
+        box = explorer.sandbox
+        try:
+            sun = box.index_of["Sun"]
+            gm = box.current_gm(sun)
+            earth = float(np.linalg.norm(box.local[box.index_of["Earth"]]))
+            self.assertTrue(explorer.run_scenario("black_hole"))
+            radius = sandbox.number(box.records[sun], "radius_eq")
+            self.assertAlmostEqual(radius, 2.0 * gm / render.C_KM_S ** 2)
+            self.assertAlmostEqual(radius, 2.95, delta=0.01)
+            self.assertEqual((box.kinds[sun], box.current_gm(sun)), ("black hole", gm))
+            self.assertEqual(explorer.scene.stars(), [])
+            self.assertIsNone(ui.panel_lines(box)[1])
+            self.assertFalse(ui.menu_state(box, "black_hole")[0])
+            camera = explorer.camera
+            self.assertIsNotNone(explorer.renderer.lens_for(explorer.scene, camera.origin(), camera.eye(), camera.view()))
+            self.frames(20, explorer=explorer)
+            self.assertAlmostEqual(float(np.linalg.norm(box.local[box.index_of["Earth"]])) / earth, 1.0, delta=0.01)
+        finally:
+            explorer.sandbox.release()
+
+    def test_jupiter_becomes_a_twin_of_the_sun_and_swallows_its_moons(self):
+        explorer = self.fresh()
+        box = explorer.sandbox
+        try:
+            count = len(box.names)
+            moons = list(box.parent_names).count("Jupiter")
+            self.assertTrue(explorer.run_scenario("jupiter_star"))
+            j = box.index_of["Jupiter"]
+            self.assertEqual(len(box.names), count - moons)
+            self.assertNotIn("Jupiter", list(box.parent_names))
+            self.assertEqual(box.kinds[j], "star")
+            self.assertEqual(box.current_gm(j), sandbox.number(box.records[box.index_of["Sun"]], "gm"))
+            self.assertEqual([star.name for star in explorer.scene.stars()], ["Sun", "Jupiter"])
+            self.assertIn(f"its {moons} moons", box.message)
+            self.frames(5, explorer=explorer)
+        finally:
+            explorer.sandbox.release()
+
+    def test_the_sun_doubles_then_vanishes(self):
+        explorer = self.fresh()
+        box = explorer.sandbox
+        try:
+            sun = box.index_of["Sun"]
+            gm = box.current_gm(sun)
+            self.assertTrue(explorer.run_scenario("sun_double"))
+            self.assertAlmostEqual(box.current_gm(sun), 2.0 * gm)
+            self.assertTrue(explorer.run_scenario("sun_vanishes"))
+            self.assertEqual((box.kinds[sun], box.current_gm(sun)), ("vanished", 0.0))
+            self.assertEqual(explorer.scene.stars(), [])
+            self.assertFalse(ui.menu_state(box, "sun_double")[0])
+            self.frames(5, explorer=explorer)
+        finally:
+            explorer.sandbox.release()
+
+    def test_loais_presets_add_a_visitor_star_and_a_second_jupiter_and_original_removes_them(self):
+        explorer = self.fresh()
+        try:
+            box = explorer.sandbox
+            self.assertTrue(explorer.run_scenario("visitor_star"))
+            star = box.index_of["Visitor star"]
+            self.assertAlmostEqual(np.linalg.norm(box.local[star]) / sandbox.AU_KM, math.hypot(150.0, 20.0), delta=0.5)
+            self.assertEqual(len(explorer.scene.stars()), 2)
+            self.assertTrue(explorer.run_scenario("jupiter_planet"))
+            planet = box.index_of["Jupiter-mass planet"]
+            self.assertAlmostEqual(np.linalg.norm(box.local[planet]) / sandbox.AU_KM, 3.0, delta=0.01)
+            self.frames(3, explorer=explorer)
+            explorer.run_ui_action("original")
+            self.assertEqual(len(explorer.sandbox.names), 475)
+            self.assertNotIn("Visitor star", explorer.sandbox.index_of)
+        finally:
+            explorer.sandbox.release()
+
+    def test_moons_of_a_heavier_jupiter_fall_in_and_are_swallowed_even_at_high_speed(self):
+        explorer = self.fresh()
+        box = explorer.sandbox
+        try:
+            jupiter = box.index_of["Jupiter"]
+            gm = box.current_gm(jupiter)
+            fallen = ["Metis", "Adrastea", "Amalthea", "Thebe", "Io", "Europa", "Ganymede"]
+            extra = sum(box.current_gm(box.index_of[name]) or 0.0 for name in fallen)
+            box.time.speed_index = sandbox.speed_index("1 week")
+            box.select(jupiter, "test")
+            box.scale_mass(10.0)
+            self.frames(6, dt=0.1, explorer=explorer)
+            self.assertEqual([name for name in fallen if name in box.index_of], [])
+            self.assertIn("Callisto", box.index_of)
+            self.assertAlmostEqual(box.current_gm(box.index_of["Jupiter"]), 10.0 * gm + extra, delta=1.0)
+        finally:
+            explorer.sandbox.release()
+
+    def test_a_black_holes_horizon_grows_with_its_mass(self):
+        explorer = self.fresh()
+        box = explorer.sandbox
+        try:
+            explorer.run_scenario("black_hole")
+            before = sandbox.number(box.records[box.index_of["Sun"]], "radius_eq")
+            explorer.run_scenario("sun_double")
+            self.frames(1, explorer=explorer)
+            sun = box.index_of["Sun"]
+            self.assertAlmostEqual(sandbox.number(box.records[sun], "radius_eq") / before, 2.0, places=9)
+            self.assertAlmostEqual(explorer.scene.get("Sun").radius_eq / before, 2.0, places=9)
+        finally:
+            explorer.sandbox.release()
+
+    def test_the_lens_bends_light_at_the_suns_edge_by_nasas_value(self):
+        explorer = self.fresh()
+        box = explorer.sandbox
+        try:
+            explorer.run_scenario("black_hole")
+            camera = explorer.camera
+            origin, eye = camera.origin(), camera.eye()
+            _, einstein, _ = explorer.renderer.lens_for(explorer.scene, origin, eye, camera.view())
+            hole = explorer.scene.get("Sun")
+            distance = float(np.linalg.norm(np.asarray(hole.world - origin, dtype=float) - eye))
+            edge = sandbox.number(explorer.sun_record, "radius_eq")
+            bend = math.degrees(einstein ** 2 * distance / edge) * 3600.0
+            self.assertAlmostEqual(bend, render.LIMB_BENDING_ARCSEC, delta=0.005)
+        finally:
+            explorer.sandbox.release()
+
+    def test_loais_presets_copy_the_loaded_records_whatever_the_sun_has_become(self):
+        explorer = self.fresh()
+        box = explorer.sandbox
+        try:
+            explorer.run_scenario("black_hole")
+            self.assertTrue(explorer.run_scenario("visitor_star"))
+            star = box.index_of["Visitor star"]
+            self.assertEqual(box.kinds[star], "star")
+            self.assertEqual(sandbox.number(box.records[star], "radius_eq"), sandbox.number(explorer.sun_record, "radius_eq"))
+            explorer.run_scenario("jupiter_star")
+            self.assertTrue(explorer.run_scenario("jupiter_planet"))
+            planet = box.index_of["Jupiter-mass planet"]
+            self.assertEqual(box.kinds[planet], "planet")
+            self.assertEqual(sandbox.number(box.records[planet], "radius_eq"),
+                             sandbox.number(box.loaded["Jupiter"], "radius_eq"))
+        finally:
+            explorer.sandbox.release()
+
+    def test_greyed_menu_items_say_why(self):
+        explorer = self.fresh()
+        box = explorer.sandbox
+        try:
+            self.assertEqual([ui.menu_state(box, name) for name in ui.MENU_ITEMS], [(True, "")] * len(ui.MENU_ITEMS))
+            explorer.run_scenario("black_hole")
+            self.assertEqual(ui.menu_state(box, "black_hole"), (False, "the Sun is already a black hole"))
+            explorer.run_scenario("sun_vanishes")
+            self.assertEqual(ui.menu_state(box, "sun_double"), (False, "the Sun has vanished"))
+            self.assertEqual(ui.menu_state(box, "jupiter_planet"),
+                             (False, "the Sun has vanished, so there is nothing for it to orbit"))
+            self.assertEqual(ui.menu_state(box, "visitor_star"), (True, ""))
+            box.select(box.index_of["Jupiter"], "test")
+            box.delete_selected()
+            self.assertEqual(ui.menu_state(box, "jupiter_star"), (False, "Jupiter has been deleted"))
+            explorer.run_ui_action("original")
+            self.assertEqual([ui.menu_state(explorer.sandbox, name)[0] for name in ui.MENU_ITEMS], [True] * len(ui.MENU_ITEMS))
+        finally:
+            explorer.sandbox.release()
+
+    def test_scenarios_keep_the_view_but_the_black_hole_is_brought_into_sight(self):
+        explorer = self.fresh()
+        box = explorer.sandbox
+        try:
+            box.select(box.index_of["Earth"], "test")
+            explorer.sync_focus()
+            explorer.camera.look_from(1.0e6, yaw=0.2, pitch=0.3)
+            for name in ("jupiter_star", "sun_double", "jupiter_planet"):
+                box.select(box.index_of["Earth"], "test")
+                explorer.sync_focus()
+                explorer.run_scenario(name)
+                if name != "jupiter_planet":
+                    self.assertEqual((explorer.camera.body.name, explorer.camera.orbit.dist), ("Earth", 1.0e6), name)
+            self.assertEqual(explorer.camera.body.name, "Jupiter-mass planet")
+            explorer.run_scenario("black_hole")
+            sun = explorer.scene.get("Sun")
+            self.assertIs(explorer.camera.body, sun)
+            self.assertAlmostEqual(explorer.camera.orbit.dist, render.SIZED_VIEW_RADII * sun.radius_eq)
+            self.assertIn(f"seen from {explorer.camera.orbit.dist:.0f} km", box.message)
+            self.frames(2, explorer=explorer)
+            self.assertIs(explorer.camera.body, explorer.scene.get("Sun"))
+        finally:
+            explorer.sandbox.release()
+
+    def test_crash_course_needs_a_pass_or_a_hit_within_the_frame(self):
+        r = np.array([[100000.0, 0.0, 0.0], [100000.0, 0.0, 0.0], [100000.0, 0.0, 0.0]])
+        v = np.array([[0.1, 2.0, 0.0], [-0.1, 2.0, 0.0], [0.0, 40.0, 0.0]])
+        mu = np.full(3, 1.267e8)
+        fresh = np.zeros(3, dtype=bool)
+        hit, closing = main.crash_course(r, v, mu, 71492.0, 60.0, fresh)
+        self.assertEqual((list(hit), list(closing)), ([False, False, False], [False, True, False]))
+        hit, _ = main.crash_course(r, v, mu, 71492.0, 60.0, np.ones(3, dtype=bool))
+        self.assertEqual(list(hit), [True, False, False])
+        hit, _ = main.crash_course(r, v, mu, 71492.0, 1e6, fresh)
+        self.assertEqual(list(hit), [False, True, False])
 
 if __name__ == "__main__":
     unittest.main()

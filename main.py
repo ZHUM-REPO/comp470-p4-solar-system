@@ -18,6 +18,7 @@ import bodies
 import facts
 import orbits
 import sandbox
+import render
 import solar
 import ui
 from common import App
@@ -40,6 +41,9 @@ RESTART_CONFIRM_S = ui.RESTART_CONFIRM_S
 EVENT_MESSAGE_S = 2.0
 MAX_FPS = 360
 FPS_WINDOW_S = 0.5
+SWALLOWERS = ("star", "black hole", "planet")
+MAX_SWALLOWS = 200
+SCENARIOS = ("black_hole", "jupiter_star", "sun_vanishes", "sun_double", "visitor_star", "jupiter_planet")
 PACE_SPIN_S = 0.0015
 EVENT_QUEUE = 3
 ALWAYS_SHOWN = ("star", "planet", "asteroid")
@@ -143,6 +147,18 @@ def extend_help():
     return rows
 
 
+def crash_course(r, v, mu, radius, sim_dt, was_closing):
+    distance = np.linalg.norm(r, axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        energy = 0.5 * np.einsum("ij,ij->i", v, v) - mu / distance
+        h2 = np.einsum("ij,ij->i", np.cross(r, v), np.cross(r, v))
+        e = np.sqrt(np.maximum(1.0 + 2.0 * energy * h2 / (mu * mu), 0.0))
+        dives = (mu > 0.0) & (h2 / (mu * (1.0 + e)) < radius)
+    closing = np.einsum("ij,ij->i", r, v) < 0.0
+    soon = closing & (distance - radius < np.linalg.norm(v, axis=1) * sim_dt)
+    passed = was_closing & ~closing
+    return dives & (soon | passed), closing
+
 class Explorer:
     def __init__(self, ctx):
         self.ctx = ctx
@@ -190,8 +206,10 @@ class Explorer:
         self.physics, self.sandbox, self.scene = world
         stars = self.scene.stars()
         self.sunspots = solar.Sunspots(stars[0].radius_eq if stars and stars[0].has_size else 695700.0)
+        self.sun_record = self.sandbox.records[self.sandbox.index_of["Sun"]] if "Sun" in self.sandbox.index_of else None
         self.activity = solar.Activity()
         self.events = deque()
+        self.closing = None
         self.event_until = 0.0
         self.event_text = None
         self.orbits = orbits.OrbitRings()
@@ -271,6 +289,8 @@ class Explorer:
                 if body.name != event["name"]:
                     raise ValueError(f"index {event['index']} is {body.name} here but {event['name']} in the sandbox")
                 self.scene.remove(body)
+            elif kind in ("added", "changed"):
+                self.refresh_scene(f"{kind} {event['name']}")
             elif kind == "gm":
                 log.info("%s now has GM %.6g km^3/s^2", event["name"], event["gm"])
             else:
@@ -308,10 +328,161 @@ class Explorer:
             self.restart("Scenarios menu")
         elif name == "vsync":
             self.set_vsync(not self.vsync)
+        elif name in SCENARIOS:
+            self.run_scenario(name)
         elif name == "restart":
             self.request_restart("Restart button")
         elif self.sandbox.on_key(key, glfw.PRESS, mods):
             self.sync_focus()
+
+    def refresh_scene(self, reason):
+        watched = self.camera.body.name if self.camera.body is not None else None
+        self.scene = Scene.from_records(self.sandbox.records, self.sandbox.local, self.physics.local_velocities())
+        selected = self.sandbox.selected
+        if 0 <= selected < len(self.scene.bodies) and self.scene.bodies[selected].name == watched:
+            self.camera.body = self.scene.bodies[selected]
+        else:
+            self.camera.body = None
+            self.sync_focus()
+        log.info("scene rebuilt from the sandbox (%s): %d bodies, %d stars; the camera %s", reason,
+                 len(self.scene.bodies), len(self.scene.stars()),
+                 "keeps its view" if self.camera.body is not None and self.camera.body.name == watched else
+                 "moved to the selected body")
+
+    def fix_horizons(self):
+        box = self.sandbox
+        if "black hole" not in box.kinds:
+            return False
+        changed = False
+        for i, kind in enumerate(box.kinds):
+            if kind != "black hole":
+                continue
+            radius = 2.0 * (box.current_gm(i) or 0.0) / render.C_KM_S ** 2
+            now = sandbox.number(box.records[i], "radius_eq") or 0.0
+            if radius > 0.0 and abs(radius - now) > 1e-9 * radius:
+                box.change_body(i, "its event horizon follows its mass", radius_eq=radius, radius_polar=radius)
+                log.info("%s: event horizon now %.4f km (%s)", box.names[i], radius, render.BLACK_HOLE_SOURCE)
+                changed = True
+        return changed
+
+    def swallow(self, sim_dt=0.0):
+        eaten = 0
+        while eaten < MAX_SWALLOWS and self.swallow_one(sim_dt):
+            eaten += 1
+        return eaten
+
+    def swallow_one(self, sim_dt):
+        box = self.sandbox
+        count = len(box.records)
+        if count == 0:
+            return False
+        if self.closing is None or self.closing[0] is not box.names or len(self.closing[1]) != count:
+            before = dict(zip(self.closing[0], self.closing[1])) if self.closing else {}
+            radius = np.array([(sandbox.number(record, "radius_eq") or 0.0) if kind in SWALLOWERS else 0.0
+                               for record, kind in zip(box.records, box.kinds)])
+            stars = [k for k in np.nonzero(radius > 0.0)[0] if box.kinds[k] in ("star", "black hole")]
+            flags = np.array([bool(before.get(name, False)) for name in box.names], dtype=bool)
+            self.closing = (box.names, flags, radius, stars)
+            log.debug("swallow check rebuilt for %d bodies, %d of them stars", count, len(stars))
+        _, was_closing, radius, stars = self.closing
+        gms = np.asarray(self.physics.gm, dtype=float)
+        parents = np.asarray(box.parent_idx)
+        hit = np.zeros(count, dtype=bool)
+        into = np.full(count, -1)
+        kids = np.nonzero((parents >= 0) & (radius[np.maximum(parents, 0)] > 0.0))[0]
+        if len(kids):
+            p = parents[kids]
+            r = box.local[kids]
+            crash, closing = crash_course(r, self.physics.local_velocities()[kids], gms[p] + gms[kids], radius[p],
+                                          sim_dt, was_closing[kids])
+            was_closing[kids] = closing
+            hit[kids] = crash | (np.linalg.norm(r, axis=1) < radius[p])
+            into[kids] = p
+        for s in stars:
+            inside = np.linalg.norm(box.world - box.world[s], axis=1) < radius[s]
+            inside[s] = False
+            into[inside & ~hit] = s
+            hit |= inside
+        for j in (int(k) for k in np.nonzero(hit)[0]):
+            i = int(into[j])
+            if parents[j] < 0 or gms[j] > gms[i]:
+                continue
+            name, target = box.names[j], box.names[i]
+            if gms[j] > 0.0:
+                box.set_body_gm(i, gms[i] + gms[j])
+            box.remove_index(j, f"fell into {target}")
+            self.queue_events([f"{name} fell into {target} and was swallowed"])
+            return True
+        return False
+
+    def run_scenario(self, name):
+        box = self.sandbox
+        try:
+            text = getattr(self, f"scenario_{name}")()
+        except Exception:
+            log.exception("the scenario %s failed", name)
+            box.say(f"that scenario failed; see {LOG_PATH.name}")
+            self.refresh_scene(f"after the failed scenario {name}")
+            return False
+        self.refresh_scene(f"scenario {name}")
+        if text:
+            log.info("scenario %s: %s", name, text)
+            box.say(text)
+        return True
+
+    def scenario_black_hole(self):
+        box = self.sandbox
+        i = box.index_of["Sun"]
+        radius = 2.0 * box.current_gm(i) / render.C_KM_S ** 2
+        box.change_body(i, "scenario: the Sun becomes a black hole", kind="black hole", radius_eq=radius,
+                        radius_polar=radius, colour=render.BLACK_HOLE_ICON)
+        log.info("event horizon %.4f km (%s; %s); starlight bent by %s, checked against %s", radius,
+                 render.BLACK_HOLE_SOURCE, render.C_SOURCE, render.LENS_SOURCE, render.LIMB_BENDING_SOURCE)
+        box.select(box.index_of["Sun"], "scenario")
+        self.camera.focus(self.scene.get("Sun"))
+        return (f"the Sun is now a {2.0 * radius:.1f} km black hole, seen from {self.camera.orbit.dist:.0f} km: "
+                f"same mass, so orbits stay, but nothing shines")
+
+    def scenario_jupiter_star(self):
+        box = self.sandbox
+        sun = self.sun_record
+        j = box.index_of["Jupiter"]
+        moons = [k for k in range(len(box.records)) if int(box.parent_idx[k]) == j]
+        for k in sorted(moons, reverse=True):
+            box.remove_index(k, "fell into Jupiter when it became a star")
+        j = box.index_of["Jupiter"]
+        box.change_body(j, "scenario: Jupiter becomes a twin of the Sun", kind="star",
+                        radius_eq=sandbox.number(sun, "radius_eq"), radius_polar=sandbox.number(sun, "radius_polar"),
+                        rotation_h=sandbox.number(sun, "rotation_h"), colour=sandbox.field(sun, "colour"))
+        box.set_body_gm(j, sandbox.number(sun, "gm"))
+        return f"Jupiter is now a twin of the Sun; its {len(moons)} moons were swallowed, as they would fall in within days"
+
+    def scenario_sun_vanishes(self):
+        box = self.sandbox
+        i = box.index_of["Sun"]
+        box.set_body_gm(i, 0.0)
+        box.change_body(i, "scenario: the Sun vanishes", kind="vanished", radius_eq=None, radius_polar=None)
+        return "the Sun has vanished: no gravity and no light, so every planet flies off in a nearly straight line"
+
+    def scenario_sun_double(self):
+        box = self.sandbox
+        i = box.index_of["Sun"]
+        gm = 2.0 * box.current_gm(i)
+        box.set_body_gm(i, gm)
+        return (f"the Sun's mass is now {gm / sandbox.number(self.sun_record, 'gm'):g} times the real Sun's: "
+                f"every orbit shrinks and stretches into an ellipse")
+
+    def scenario_visitor_star(self):
+        if not self.sandbox.add_preset("star"):
+            return None
+        years = sandbox.STAR_START_AU * sandbox.AU_KM / sandbox.STAR_SPEED_KM_S / sandbox.JULIAN_YEAR_S
+        return (f"a Sun-mass star {sandbox.STAR_START_AU:g} AU out, at {sandbox.STAR_SPEED_KM_S:g} km/s, passes the Sun "
+                f"in about {years:.0f} years: speed up to watch")
+
+    def scenario_jupiter_planet(self):
+        if not self.sandbox.add_preset("jupiter"):
+            return None
+        return f"a planet as heavy as Jupiter now orbits the Sun at {sandbox.NEW_PLANET_ORBIT_AU:g} AU"
 
     def set_vsync(self, on):
         self.vsync = bool(on)
@@ -398,7 +569,9 @@ class Explorer:
             log.info("restart not confirmed within %.0f s; nothing changed", RESTART_CONFIRM_S)
             self.sandbox.say("restart not confirmed; nothing changed")
         self.camera.update(dt)
-        self.sandbox.frame(dt)
+        sim_dt = self.sandbox.frame(dt)
+        self.fix_horizons()
+        self.swallow(float(sim_dt or 0.0))
         if len(self.sandbox.local) != len(self.scene.bodies):
             self.rebuild_scene("body counts differ")
         self.scene.set_locals(self.sandbox.local)
@@ -499,13 +672,12 @@ class Explorer:
 
     def update_sun(self):
         when = solar.when_from(self.sandbox.time.start, self.sandbox.time.t)
-        stars = self.scene.stars()
-        if not self.renderer.star_fx or not stars:
+        sun = self.scene.get("Sun")
+        if not self.renderer.star_fx or sun is None or sun.kind != "star":
             self.renderer.set_solar([], (0.0, 0.0, 0.0, 0.0))
             self.renderer.cmes = []
             self.activity.previous = when
             return
-        sun = stars[0]
         earth = self.scene.get("Earth")
         toward = earth.world if earth is not None else None
         try:

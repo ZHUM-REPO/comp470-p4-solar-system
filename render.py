@@ -34,8 +34,8 @@ SPHERE_LON = 128
 RING_SEGMENTS = 360
 RING_BOOSTS = (1.0, 100.0, 10000.0)
 DISPLAY_GAMMA = 2.2
-ICON_PX = {"star": 14.0, "planet": 11.0, "asteroid": 8.0, "moon": 7.0}
-ICON_ORDER = ("moon", "asteroid", "planet", "star")
+ICON_PX = {"star": 14.0, "black hole": 14.0, "planet": 11.0, "asteroid": 8.0, "moon": 7.0}
+ICON_ORDER = ("moon", "asteroid", "planet", "black hole", "star")
 ICON_RIM_PX = 1.5
 ICON_RIM_MIX = 0.65
 ICON_RIM_COLOR = (0.95, 0.95, 0.95)
@@ -49,6 +49,19 @@ GLOW_FLARE_BOOST = 1.6
 FINE_SPHERE_LAT = 256
 FINE_SPHERE_LON = 512
 FINE_SPHERE_PX = 1500.0
+C_KM_S = 299792.458
+C_SOURCE = "speed of light in vacuum (exact): NIST CODATA, https://physics.nist.gov/cgi-bin/cuu/Value?c, read 2026-12-07"
+BLACK_HOLE_SOURCE = ("event horizon radius R = 2GM/c^2: NASA Imagine the Universe, "
+                     "https://imagine.gsfc.nasa.gov/educators/blackholes/imagine/page22.html, read 2026-12-07")
+LENS_SOURCE = ("point-lens equation beta = theta - (4GM/c^2)/(D theta) for stars far behind the lens: Wambsganss (1998), "
+               "Gravitational Lensing in Astronomy, Living Reviews in Relativity 1, https://arxiv.org/abs/astro-ph/9812021, "
+               "read 2026-12-07")
+LIMB_BENDING_ARCSEC = 1.75
+LIMB_BENDING_SOURCE = ("starlight that grazes the Sun's edge is bent by 1.75 arcseconds: NASA Imagine the Universe, "
+                       "Cosmic Times 1919 poster, "
+                       "https://imagine.gsfc.nasa.gov/educators/programs/cosmictimes/downloads/posters/1919_poster.pdf, "
+                       "read 2026-12-07")
+BLACK_HOLE_ICON = (0.62, 0.52, 0.95)
 NO_SPOTS = np.zeros((MAX_SPOTS, 4))
 CME_COLOR = (0.62, 0.78, 1.0)
 CME_LAYERS = ((1.0, 1.0, 0.5), (0.985, 0.7, 0.4), (0.97, 0.4, 0.35))
@@ -413,7 +426,7 @@ class Renderer:
         bodies = scene.bodies
         self.ctx.fbo.depth_mask = True
         self.ctx.clear(*BACKGROUND, 1.0)
-        self.draw_sky(view, aspect, height)
+        self.draw_sky(view, aspect, height, self.lens_for(scene, origin, eye, view))
         self.demo_ready = False
         if not bodies:
             self.spheres_drawn = self.icons_drawn = self.lines_drawn = 0
@@ -447,6 +460,17 @@ class Renderer:
                       self.frames, len(spheres), len(icons), self.lines_drawn // 2, self.glow_px, self.near,
                       self.far)
 
+    def lens_for(self, scene, origin, eye, view):
+        hole = next((body for body in scene.bodies if body.kind == "black hole" and body.has_size), None)
+        if hole is None:
+            return None
+        rel = np.asarray(hole.world - origin, dtype=float) - eye
+        distance = float(np.linalg.norm(rel))
+        if distance <= hole.radius_eq:
+            return None
+        direction = np.asarray(view, dtype=float)[:3, :3] @ (rel / distance)
+        return direction, math.sqrt(2.0 * hole.radius_eq / distance), math.asin(hole.radius_eq / distance)
+
     def icon_allowed(self, count):
         mask = self.icon_mask
         if mask is None:
@@ -472,11 +496,11 @@ class Renderer:
             log.exception("background star map could not start; the background stays black")
             return None
 
-    def draw_sky(self, view, aspect, height):
+    def draw_sky(self, view, aspect, height, lens=None):
         if self.sky is None:
             return
         try:
-            self.sky.draw(view, FOV, aspect, height)
+            self.sky.draw(view, FOV, aspect, height, lens)
         except Exception:
             log.exception("background star map failed to draw; it is off from now on")
             self.sky = None
@@ -528,14 +552,17 @@ class Renderer:
             return
         spheres.sort(key=lambda item: item[0], reverse=True)
         stars = scene.stars()
-        light = stars[0].world - camera.origin() if stars else np.zeros(3)
+        lights = [star.world - camera.origin() for star in stars[:2]]
+        light = lights[0] if lights else np.zeros(3)
+        light2 = lights[1] if len(lights) > 1 else np.zeros(3)
         exposure = self.exposure(scene, camera)
         self.ctx.enable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
         self.ctx.disable(moderngl.BLEND)
         self.ctx.depth_func = "<="
         eye = camera.eye()
         self.textured.set(view=view, proj=self.proj, gamma=int(self.gamma), falloff=int(self.falloff),
-                          exposure=float(exposure), light_pos=light, night=NIGHT, eye_pos=eye)
+                          exposure=float(exposure), light_pos=light, night=NIGHT, eye_pos=eye,
+                          light_pos2=light2, light_count=len(lights))
         for _, body, rel in spheres:
             near = body.radius_eq / max(float(np.linalg.norm(rel - eye)), 1e-9) * self.px_per_radian > FINE_SPHERE_PX
             self.draw_body(body, rel, t, exposure, fine=near)
@@ -550,16 +577,23 @@ class Renderer:
 
     def draw_body(self, body, rel, t, exposure, fine=False):
         model = translate(rel) @ body.shape(t)
+        if body.kind == "black hole":
+            self.textured.set(star_fx=0, shadow_sphere=0, two_sided=0, alpha=1.0, ring_count=0)
+            self.draw_mesh(self.sphere, model, use_tex=0, color=(0.0, 0.0, 0.0), unlit=1, emit=0.0, gain=1.0)
+            return
         unlit = 1 if body.kind == "star" else 0
         emit = exposure / (body.radius_eq ** 2) if unlit else 1.0
         self.textured.set_ring_shadow(shadow_bands(body.name), rel, body.axis())
         self.textured.set(shadow_sphere=0, two_sided=0, alpha=1.0)
         if unlit and self.star_fx:
-            self.textured.set(star_fx=1, fx_time=float(self.fx_time % 100000.0), spot_count=self.spot_count,
-                              spots=self.spots, flare=self.flare)
+            sun = body.name == "Sun"
+            self.textured.set(star_fx=1, fx_time=float(self.fx_time % 100000.0), spot_count=self.spot_count if sun else 0,
+                              spots=self.spots, flare=self.flare if sun else (0.0, 0.0, 0.0, 0.0))
         else:
             self.textured.set(star_fx=0)
         mesh, texture = self.assets_for(body)
+        if unlit and body.name != "Sun":
+            texture = self.textures.get("Sun", texture)
         if fine and mesh is self.sphere:
             mesh = self.fine_sphere()
         if texture is not None:
@@ -645,6 +679,9 @@ class Renderer:
                  path.name, len(faces), body.radius_eq)
 
     def draw_icons(self, bodies, rel, distance, view, aspect, focus):
+        keep = [k for k, body in enumerate(bodies) if body.kind != "vanished"]
+        if len(keep) != len(bodies):
+            bodies, rel, distance = [bodies[k] for k in keep], rel[keep], distance[keep]
         if len(bodies) == 0:
             return
         mvp = perspective(FOV, aspect, max(0.5 * float(distance.min()), 1e-6), 2.0 * float(distance.max())) @ view
@@ -679,10 +716,12 @@ class Renderer:
 
     def draw_glow(self, scene, origin, eye, view, size, px_per_radian):
         self.glow_px = 0.0
-        stars = scene.stars()
-        if not stars or "glow" in self.extras_failed:
+        if "glow" in self.extras_failed:
             return
-        star = stars[0]
+        for star in scene.stars():
+            self.glow_for(star, origin, eye, view, size, px_per_radian)
+
+    def glow_for(self, star, origin, eye, view, size, px_per_radian):
         width, height = size
         local = np.asarray(star.world - origin, dtype=float)
         distance = float(np.linalg.norm(local - eye))
@@ -708,13 +747,13 @@ class Renderer:
             self.ctx.blend_func = moderngl.ONE, moderngl.ONE
             self.glow_vao.render(moderngl.TRIANGLE_STRIP, vertices=4)
             self.ctx.disable(moderngl.BLEND)
-            self.glow_px = glow_px
+            self.glow_px = max(self.glow_px, glow_px)
         except Exception:
             self.extras_failed.add("glow")
             log.exception("the glow around %s failed to draw; it is off from now on", star.name)
 
     def flare_plume(self, star, local, view, centre, reach, disc):
-        if not self.star_fx or self.flare[3] <= 0.0 or not star.has_size:
+        if not self.star_fx or self.flare[3] <= 0.0 or not star.has_size or star.name != "Sun":
             return (0.0, 0.0, 0.0)
         world = star.orientation(self.frame_t)[:3, :3] @ np.asarray(self.flare[:3], dtype=float)
         clip = self.proj @ np.asarray(view, dtype=float) @ np.append(local + star.radius_eq * world, 1.0)
@@ -735,10 +774,10 @@ class Renderer:
 
     def draw_cmes(self, scene, origin, view):
         self.cmes_drawn = 0
-        stars = scene.stars()
-        if not self.cmes or not stars or not self.star_fx or "cmes" in self.extras_failed:
+        sun = scene.get("Sun")
+        if not self.cmes or sun is None or sun.kind != "star" or not self.star_fx or "cmes" in self.extras_failed:
             return
-        centre = stars[0].world - origin
+        centre = sun.world - origin
         try:
             self.ctx.enable(moderngl.DEPTH_TEST | moderngl.BLEND)
             self.ctx.disable(moderngl.CULL_FACE)

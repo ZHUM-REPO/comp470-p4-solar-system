@@ -9,7 +9,7 @@ from assets import ALBEDOS, ELLIPSOIDS, RINGS, SHAPES, TEXTURES
 log = logging.getLogger(__name__)
 
 SECONDS_PER_HOUR = 3600.0
-KINDS = ("star", "planet", "moon", "asteroid")
+KINDS = ("star", "planet", "moon", "asteroid", "black hole", "vanished")
 ECLIPTIC_OBLIQUITY_DEG = 84381.448 / 3600.0
 UP = np.array([0.0, 1.0, 0.0])
 DEFAULT_COLOUR = (0.8, 0.8, 0.8)

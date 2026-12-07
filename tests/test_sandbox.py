@@ -318,6 +318,78 @@ class AddDeleteTests(unittest.TestCase):
         self.assertFalse(sb.delete_selected())
         self.assertIn("Sun", sb.names)
 
+    def test_add_jupiter_mass_planet_on_circular_prograde_orbit(self):
+        sb, physics, events = make()
+        self.assertTrue(sb.add_preset("jupiter"))
+        i = sb.index_of["Jupiter-mass planet"]
+        self.assertEqual(sb.selected, i)
+        rec = sb.records[i]
+        self.assertEqual(rec["gm"], sb.records[sb.index_of["Jupiter"]]["gm"])
+        pos, vel = events[-1]["state"]
+        r = np.linalg.norm(pos)
+        self.assertAlmostEqual(r, 3.0 * AU_KM)
+        gm = sb.current_gm(sb.root_index()) + rec["gm"]
+        self.assertAlmostEqual(np.linalg.norm(vel), math.sqrt(gm / r))
+        h_world = np.cross(pos, vel)
+        self.assertGreater(h_world[1], 0.0)
+
+    def test_add_star_twice_gets_unique_names(self):
+        sb, _, _ = make()
+        sb.add_preset("star")
+        sb.add_preset("star")
+        self.assertIn("Visitor star", sb.names)
+        self.assertIn("Visitor star 2", sb.names)
+        star = sb.records[sb.index_of["Visitor star"]]
+        self.assertEqual(star["gm"], sb.records[sb.root_index()]["gm"])
+
+    def test_repeated_presets_never_overlap(self):
+        sb, physics, events = make()
+        for _ in range(3):
+            sb.add_preset("jupiter")
+            sb.add_preset("star")
+        starts = [e["state"][0] for e in events if e["type"] == "added"]
+        for a in range(len(starts)):
+            for b in range(a + 1, len(starts)):
+                self.assertGreater(np.linalg.norm(starts[a] - starts[b]), sandbox.PRESET_CLEARANCE_KM)
+        for _ in range(10):
+            sb.frame(1 / 60)
+        self.assertTrue(np.all(np.isfinite(physics.local_positions())))
+        r = [np.linalg.norm(e["state"][0]) for e in events if e["name"].startswith("Jupiter-mass")]
+        np.testing.assert_allclose(r, 3.0 * AU_KM)
+
+    def test_presets_copy_the_record_as_loaded(self):
+        sb, _, _ = make()
+        sb.change_body(sb.index_of["Sun"], "test", kind="black hole", radius_eq=3.0, radius_polar=3.0)
+        self.assertTrue(sb.add_preset("star"))
+        star = sb.records[sb.index_of["Visitor star"]]
+        self.assertEqual(sandbox.field(star, "kind"), "star")
+        self.assertEqual(sandbox.number(star, "radius_eq"), sandbox.number(sb.loaded["Sun"], "radius_eq"))
+
+    def test_remove_index_keeps_the_selection_and_reports_it(self):
+        sb, _, events = make()
+        sb.select(sb.index_of["Jupiter"], "test")
+        moon = next(i for i, p in enumerate(sb.parent_names) if p == "Jupiter")
+        name = sb.names[moon]
+        self.assertTrue(sb.remove_index(moon, "test"))
+        self.assertNotIn(name, sb.index_of)
+        self.assertEqual(sb.names[sb.selected], "Jupiter")
+        self.assertEqual((events[-1]["type"], events[-1]["name"]), ("removed", name))
+        self.assertFalse(sb.remove_index(sb.root_index(), "test"))
+        self.assertIn("Sun", sb.names)
+
+    def test_set_body_gm_and_change_body_report_their_changes(self):
+        sb, _, events = make()
+        j = sb.index_of["Jupiter"]
+        gm = sb.current_gm(j)
+        sb.set_body_gm(j, 2.0 * gm)
+        self.assertAlmostEqual(sb.current_gm(j), 2.0 * gm)
+        self.assertEqual((events[-1]["type"], events[-1]["gm"]), ("gm", 2.0 * gm))
+        sb.set_body_gm(j, gm)
+        self.assertNotIn("Jupiter", sb.gm_override)
+        sb.change_body(j, "test", kind="star")
+        self.assertEqual(sb.kinds[sb.index_of["Jupiter"]], "star")
+        self.assertEqual((events[-1]["type"], events[-1]["name"]), ("changed", "Jupiter"))
+
     def test_ecliptic_to_world_axes(self):
         np.testing.assert_array_equal(sandbox.ecliptic_to_world([1.0, 2.0, 3.0]), [1.0, 3.0, -2.0])
         x, y, z = (sandbox.ecliptic_to_world(v) for v in np.identity(3))

@@ -53,9 +53,37 @@ ACTIONS = {
     "scenarios": (None, 0, "What-if scenarios, vsync, and the way back to the original"),
     "original": (None, 0, f"Back to the original solar system on {START_TEXT}, right away"),
     "vsync": (None, 0, "Vsync on: the frame rate follows your screen. Off: it can go higher"),
+    "black_hole": (None, 0, "Same mass, event horizon radius 2GM/c\u00b2 (NASA): orbits stay, starlight bends"),
+    "jupiter_star": (None, 0, "Jupiter gets the Sun's mass, size and light; its moons are swallowed"),
+    "sun_vanishes": (None, 0, "The Sun's gravity and light switch off"),
+    "sun_double": (None, 0, "The Sun's mass doubles; its light stays the same"),
+    "visitor_star": (None, 0, "A star as heavy as the Sun, from 150 AU out at 25 km/s"),
+    "jupiter_planet": (None, 0, "A planet as heavy as Jupiter, on a circular orbit at 3 AU"),
 }
 
-MENU_ITEMS = ["original", "vsync"]
+MENU_ITEMS = ["original", "black_hole", "jupiter_star", "sun_vanishes", "sun_double", "visitor_star",
+              "jupiter_planet", "vsync"]
+MENU_LABELS = {"original": "Original solar system", "black_hole": "The Sun becomes a black hole",
+               "jupiter_star": "Jupiter becomes a second Sun", "sun_vanishes": "The Sun vanishes",
+               "sun_double": "Twice the Sun's mass", "visitor_star": "A star flies through",
+               "jupiter_planet": "A second Jupiter at 3 AU"}
+
+
+def menu_state(box, name):
+    sun = box.kinds[box.index_of["Sun"]] if "Sun" in box.index_of else None
+    jupiter = box.kinds[box.index_of["Jupiter"]] if "Jupiter" in box.index_of else None
+    sun_gone = {None: "the Sun has been deleted", "vanished": "the Sun has vanished"}.get(sun)
+    if name == "black_hole":
+        ok, why = sun == "star", sun_gone or "the Sun is already a black hole"
+    elif name == "jupiter_star":
+        ok, why = jupiter == "planet", "Jupiter has been deleted" if jupiter is None else "Jupiter is already a star"
+    elif name in ("sun_vanishes", "sun_double"):
+        ok, why = sun in ("star", "black hole"), sun_gone
+    elif name == "jupiter_planet":
+        ok, why = sun in ("star", "black hole"), f"{sun_gone}, so there is nothing for it to orbit"
+    else:
+        ok, why = True, ""
+    return ok, "" if ok else why
 
 PANEL_BUTTONS = [("mass_up", "Mass ×10"), ("mass_down", "Mass ×0.1"), ("delete", "Delete")]
 
@@ -101,9 +129,9 @@ def panel_lines(box):
     lines = box.info_lines()
     name = box.names[box.selected]
     extra = facts.panel_lines(name)
-    if not extra:
+    if not extra or box.kinds[box.selected] != ("star" if name == "Sun" else "planet"):
         return lines, None
-    if box.kinds[box.selected] == "star" and name == "Sun":
+    if name == "Sun":
         extra = extra + [sunspot_line(box)]
     k = lines.index("") if "" in lines else len(lines)
     return lines[:k] + [""] + extra + lines[k:], k + 1
@@ -195,8 +223,8 @@ class ControlUI:
         out = UIBuilder(atlas)
         buttons, panels = [], []
         self.time_bar(out, box, atlas, width, buttons, panels)
-        self.scenarios_menu(out, atlas, panels[-1], buttons, panels)
-        self.fps_rect = self.fps_counter(out, atlas, width, height)
+        self.scenarios_menu(out, box, atlas, panels[-1], buttons, panels)
+        self.fps_rect = self.fps_counter(out, box, atlas, width, height)
         if box.show_panel and not box.show_help:
             self.body_panel(out, box, atlas, width, height, buttons, panels)
         self.buttons, self.panels = buttons, panels
@@ -254,9 +282,9 @@ class ControlUI:
     def menu_label(self, name):
         if name == "vsync":
             return f"Vsync: {'on' if self.vsync else 'off'}"
-        return {"original": "Original solar system"}.get(name, name)
+        return MENU_LABELS.get(name, name)
 
-    def scenarios_menu(self, out, atlas, bar, buttons, panels):
+    def scenarios_menu(self, out, box, atlas, bar, buttons, panels):
         label = "Scenarios   "
         w = atlas.text_width(label) + 2 * PAD
         x0, y0 = MARGIN, MARGIN + (BAR_H - BUTTON_H) / 2
@@ -275,17 +303,22 @@ class ControlUI:
         panels.append(rect)
         y = top + PAD
         for name, text in zip(MENU_ITEMS, labels):
+            enabled, reason = menu_state(box, name)
             buttons.append(Button(name, (x0 + PAD, y, x0 + PAD + item_w, y + PANEL_BUTTON_H), label=text,
-                                  active=name == "vsync" and self.vsync))
+                                  active=name == "vsync" and self.vsync, enabled=enabled, reason=reason))
             y += PANEL_BUTTON_H + GAP
 
-    def fps_counter(self, out, atlas, width, height):
+    def fps_counter(self, out, box, atlas, width, height):
         if self.fps is None:
             return None
         text = f"{self.fps:.0f} fps"
         w = atlas.text_width("0000 fps") + 2 * FPS_PAD
         h = atlas.line_height + 2 * FPS_PAD
-        rect = (width - MARGIN - w, height - MARGIN - h, width - MARGIN, height - MARGIN)
+        bottom = height - MARGIN
+        status = status_box(box, atlas, width, height)
+        if status is not None and status[2] + GAP > width - MARGIN - w and status[1] < bottom:
+            bottom = status[1] - GAP
+        rect = (width - MARGIN - w, bottom - h, width - MARGIN, bottom)
         out.frame(rect, PANEL, BORDER)
         out.text(rect[2] - FPS_PAD - atlas.text_width(text), rect[1] + FPS_PAD, text, TEXT)
         return rect
@@ -305,7 +338,7 @@ class ControlUI:
         raised = status is not None and status[2] + GAP > x0
         self.panel_raised = raised
         if raised:
-            floor = status[1] - GAP
+            floor = min(floor, status[1] - GAP)
         room = floor - y0 - 2 * PAD - GAP - PANEL_BUTTON_H
         fits = max(int(room // atlas.line_height), 1)
         full = len(lines)
@@ -375,8 +408,11 @@ class ControlUI:
                 "Vsync is off: click to follow your screen's refresh rate"
         if button.name == "restart" and self.restart_armed:
             text = f"Click again to restart from {START_TEXT}"
+        room = width - 2 * MARGIN - 2 * PAD
         if not button.enabled and button.reason:
-            text += f": {button.reason}"
+            joined = f"{text}: {button.reason}"
+            text = joined if atlas.text_width(joined) <= room else button.reason[:1].upper() + button.reason[1:]
+        text = clip_text(atlas, text, room)
         w = atlas.text_width(text) + 2 * PAD
         h = atlas.line_height + 2 * TOOLTIP_PAD
         x = min(max(button.rect[0], MARGIN), width - MARGIN - w)
