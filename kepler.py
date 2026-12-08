@@ -11,6 +11,9 @@ KEPLER_MAX_ITER = 50
 PROPAGATE_TOL = 1e-12
 PROPAGATE_MAX_ITER = 200
 BRACKET_MAX_DOUBLINGS = 200
+BISECT_MAX_ITER = 2200
+SLOW_LOG_EVERY = 1000
+slow_calls = 0
 
 
 def solve_kepler(mean_anomaly, e, tol=KEPLER_TOL):
@@ -117,6 +120,31 @@ def stumpff(z):
     return c, s
 
 
+def bisect(universal, chi, lo, hi, far, done):
+    global slow_calls
+    slow = int(np.count_nonzero(~done))
+    done = done.copy()
+    for _ in range(BISECT_MAX_ITER):
+        mid = 0.5 * (lo + hi)
+        f, _ = universal(mid)
+        f = np.where(np.isfinite(f), f, far)
+        lo = np.where(~done & (f < 0.0), mid, lo)
+        hi = np.where(~done & (f >= 0.0), mid, hi)
+        chi = np.where(done, chi, 0.5 * (lo + hi))
+        done |= hi - lo <= PROPAGATE_TOL * np.maximum(1.0, np.abs(chi))
+        if np.all(done):
+            break
+    else:
+        log.warning("propagate: bisection stopped after %d steps for %d of %d bodies", BISECT_MAX_ITER,
+                    int(np.count_nonzero(~done)), len(chi))
+    slow_calls += 1
+    if slow_calls % SLOW_LOG_EVERY == 1:
+        log.info("propagate: Newton's method had not settled after %d steps for %d of %d bodies, so bisection "
+                 "finished them (call %d of this kind; logged once every %d)", PROPAGATE_MAX_ITER, slow, len(chi),
+                 slow_calls, SLOW_LOG_EVERY)
+    return chi
+
+
 def propagate(r, v, mu, dt):
     r0 = np.atleast_2d(np.asarray(r, dtype=np.float64))
     v0 = np.atleast_2d(np.asarray(v, dtype=np.float64))
@@ -150,7 +178,7 @@ def propagate(r, v, mu, dt):
     with np.errstate(over="ignore", invalid="ignore"):
         for _ in range(BRACKET_MAX_DOUBLINGS):
             f_end, _ = universal(np.sign(dt) * span)
-            grow = free & ~(np.sign(dt) * f_end >= 0.0)
+            grow = free & (np.sign(dt) * f_end < 0.0)
             if not np.any(grow):
                 break
             span[grow] *= 2.0
@@ -160,21 +188,23 @@ def propagate(r, v, mu, dt):
     chi = np.clip(chi, lo, hi)
     done = dt == 0.0
     chi[done] = 0.0
-    for _ in range(PROPAGATE_MAX_ITER):
-        f, df = universal(chi)
-        lo = np.where(f < 0.0, chi, lo)
-        hi = np.where(f >= 0.0, chi, hi)
-        newton = chi - f / df
-        inside = (newton > lo) & (newton < hi) & np.isfinite(newton)
-        nxt = np.where(inside, newton, 0.5 * (lo + hi))
-        step = np.abs(nxt - chi)
-        chi = np.where(done, chi, nxt)
-        done |= (step <= PROPAGATE_TOL * np.maximum(1.0, np.abs(chi))) | (hi - lo <= PROPAGATE_TOL * np.maximum(1.0, np.abs(chi)))
-        if np.all(done):
-            break
-    else:
-        log.warning("propagate stopped after %d iterations for %d of %d bodies", PROPAGATE_MAX_ITER,
-                    int(np.count_nonzero(~done)), n)
+    far = np.where(dt >= 0.0, np.inf, -np.inf)
+    with np.errstate(over="ignore", invalid="ignore"):
+        for _ in range(PROPAGATE_MAX_ITER):
+            f, df = universal(chi)
+            f = np.where(np.isfinite(f), f, far)
+            lo = np.where(f < 0.0, chi, lo)
+            hi = np.where(f >= 0.0, chi, hi)
+            newton = chi - f / df
+            inside = (newton > lo) & (newton < hi) & np.isfinite(newton)
+            nxt = np.where(inside, newton, 0.5 * (lo + hi))
+            step = np.abs(nxt - chi)
+            chi = np.where(done, chi, nxt)
+            done |= (step <= PROPAGATE_TOL * np.maximum(1.0, np.abs(chi))) | (hi - lo <= PROPAGATE_TOL * np.maximum(1.0, np.abs(chi)))
+            if np.all(done):
+                break
+        else:
+            chi = bisect(universal, chi, lo, hi, far, done)
     z = alpha * chi * chi
     c, s = stumpff(z)
     f = 1.0 - chi * chi / rn0 * c

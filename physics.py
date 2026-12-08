@@ -59,6 +59,7 @@ class Physics:
         self.pos = np.array([np.asarray(s[0], dtype=np.float64).reshape(3) for s in states]).reshape(-1, 3)
         self.vel = np.array([np.asarray(s[1], dtype=np.float64).reshape(3) for s in states]).reshape(-1, 3)
         self.rails = np.zeros(len(records), dtype=bool)
+        self.adrift = {}
         self._rebuild()
         log.info("physics ready: %d bodies, %d massive, max sub-step %g s, at most %d sub-steps per frame, rails %s",
                  len(self.names), int(np.count_nonzero(self.gm)), self.max_substep, self.max_substeps,
@@ -171,6 +172,43 @@ class Physics:
             if off:
                 log.info("back to N-body (sub-step %.0f s): %s", abs(h), ", ".join(off))
 
+    def _relative_to(self, i, stop):
+        r = np.zeros(3)
+        v = np.zeros(3)
+        while i != stop:
+            r += self.pos[i]
+            v += self.vel[i]
+            i = int(self.parent[i])
+        return r, v
+
+    def _escaped(self):
+        railed = np.nonzero(self.rails)[0]
+        out = []
+        if len(railed):
+            loose = railed[~np.isfinite(kepler.period(self.pos[railed], self.vel[railed], self._two_body_mu(railed)))]
+            for i in sorted((int(j) for j in loose), key=lambda j: self.depth[j]):
+                centre = int(self.parent[i])
+                if self.parent[centre] < 0:
+                    continue
+                while self.parent[centre] >= 0:
+                    centre = int(self.parent[centre])
+                    r, v = self._relative_to(i, centre)
+                    mu = float(self.gm[centre] + self.gm[i])
+                    if mu > 0.0 and np.isfinite(kepler.period(r, v, mu)[0]):
+                        break
+                out.append((i, centre, r, v, mu))
+        now = {self.names[i]: self.names[centre] for i, centre, _, _, _ in out}
+        if now != self.adrift:
+            for name in sorted(now):
+                if self.adrift.get(name) != now[name]:
+                    log.info("%s is not bound to its parent any more: while its parent is on rails it follows its "
+                             "two-body orbit around %s", name, now[name])
+            for name in sorted(set(self.adrift) - set(now)):
+                if name in self.names:
+                    log.info("%s is back to its usual motion", name)
+            self.adrift = now
+        return out
+
     def substeps_for(self, dt):
         steps = max(1, math.ceil(abs(dt) / self.max_substep))
         return min(steps, self.max_substeps)
@@ -185,6 +223,7 @@ class Physics:
             steps = self.substeps_for(dt)
             h = dt / steps
             self._update_rails(h)
+            escaped = self._escaped()
             free = ~self.rails
             gm = self._gm_effective()
             acc = self._relative_accel(gm)
@@ -194,9 +233,23 @@ class Physics:
                 acc = self._relative_accel(gm)
                 self.vel[free] += 0.5 * h * acc[free]
             railed = np.nonzero(self.rails)[0]
+            if escaped:
+                railed = np.setdiff1d(railed, [item[0] for item in escaped])
             if len(railed):
                 self.pos[railed], self.vel[railed] = kepler.propagate(
                     self.pos[railed], self.vel[railed], self._two_body_mu(railed), dt)
+            if escaped:
+                r = np.array([item[2] for item in escaped])
+                v = np.array([item[3] for item in escaped])
+                mu = np.array([item[4] for item in escaped])
+                pulled = mu > 0.0
+                if np.any(pulled):
+                    r[pulled], v[pulled] = kepler.propagate(r[pulled], v[pulled], mu[pulled], dt)
+                r[~pulled] += v[~pulled] * dt
+                for k, (i, centre, _, _, _) in enumerate(escaped):
+                    back_r, back_v = self._relative_to(int(self.parent[i]), centre)
+                    self.pos[i] = r[k] - back_r
+                    self.vel[i] = v[k] - back_v
             self.time += dt
         except Exception:
             log.exception("advance(%r) failed", dt)
