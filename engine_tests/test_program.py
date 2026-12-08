@@ -45,7 +45,7 @@ KEY_LABELS = {
     glfw.KEY_DELETE: "Delete",
     glfw.KEY_X: "X",
     glfw.KEY_T: "T",
-    glfw.KEY_A: "A",
+    glfw.KEY_V: "V",
     glfw.KEY_I: "I",
     glfw.KEY_H: "H",
     glfw.KEY_F: "F",
@@ -53,7 +53,7 @@ KEY_LABELS = {
     glfw.KEY_L: "L",
     glfw.KEY_O: "O",
     glfw.KEY_P: "P",
-    glfw.KEY_S: "S",
+    glfw.KEY_U: "U",
     glfw.KEY_Z: "Z",
     glfw.KEY_LEFT_BRACKET: "[",
     glfw.KEY_RIGHT_BRACKET: "]",
@@ -326,6 +326,7 @@ class ViewTests(ProgramCase):
         box = self.explorer.sandbox
         box.select(box.index_of[name], "test")
         self.explorer.sync_focus()
+        self.explorer.camera.focus(self.explorer.scene.get(name))
 
     def small_moons_of(self, planet):
         return [i for i, body in enumerate(self.explorer.scene.bodies)
@@ -355,16 +356,18 @@ class ViewTests(ProgramCase):
             box.select(start, "test")
             self.explorer.sync_focus()
 
-    def test_s_shows_and_hides_the_small_moons(self):
+    def test_u_shows_and_hides_the_small_moons(self):
         box = self.explorer.sandbox
         start = box.selected
         try:
             self.select("Saturn")
             small = self.small_moons_of("Saturn")
-            self.assertTrue(self.press(glfw.KEY_S))
+            self.assertFalse(self.press(glfw.KEY_S))
+            self.assertFalse(self.explorer.view_masks()[0][small].any())
+            self.assertTrue(self.press(glfw.KEY_U))
             self.assertTrue(self.explorer.view_masks()[0][small].all())
             self.assertIn("small moons with no measured size shown", box.message)
-            self.press(glfw.KEY_S)
+            self.press(glfw.KEY_U)
             self.assertFalse(self.explorer.view_masks()[0][small].any())
             self.assertIn("still simulated", box.message)
         finally:
@@ -456,17 +459,258 @@ class ViewTests(ProgramCase):
             self.assertTrue(lonely)
             target = lonely[0]
             self.assertIsNone(box.pick(tuple(xy[target])))
-            self.press(glfw.KEY_S)
+            self.press(glfw.KEY_U)
             try:
                 self.frames(1)
                 self.assertEqual(box.pick(tuple(xy[target])), target)
             finally:
-                self.press(glfw.KEY_S)
+                self.press(glfw.KEY_U)
         finally:
             box.select(start, "test")
             self.explorer.sync_focus()
             self.explorer.camera.look_from(main.START_DISTANCE_AU * sandbox.AU_KM, yaw=main.START_YAW_RAD,
                                            pitch=main.START_PITCH_RAD)
+
+class CameraTests(ProgramCase):
+    def fresh(self):
+        explorer = main.Explorer(self.ctx)
+        self.frames(1, explorer=explorer)
+        return explorer
+
+    def where(self, explorer):
+        camera = explorer.camera
+        return np.asarray(camera.origin(), dtype=float) + camera.eye()
+
+    def on_screen(self, explorer, name):
+        box = explorer.sandbox
+        xy, front = sandbox.project(box.world[[box.index_of[name]]] - sandbox.camera_from_view(box.view),
+                                    sandbox.relative_vp(box.view, box.proj), *box.fb_size)
+        self.assertTrue(front[0], name)
+        return xy[0]
+
+    def click(self, explorer, name):
+        xy = self.on_screen(explorer, name)
+        explorer.on_button(glfw.MOUSE_BUTTON_LEFT, True, xy)
+        explorer.on_button(glfw.MOUSE_BUTTON_LEFT, False, xy)
+        return xy
+
+    def assert_facing(self, explorer, name):
+        camera = explorer.camera
+        body = explorer.scene.get(name)
+        self.assertIs(camera.body, body)
+        toward = np.asarray(body.world, dtype=float) - self.where(explorer)
+        np.testing.assert_allclose(camera.axes()[2], toward / np.linalg.norm(toward), atol=1e-9)
+
+    def test_a_click_keeps_the_camera_in_place_and_turns_it_to_the_body(self):
+        explorer = self.fresh()
+        try:
+            box = explorer.sandbox
+            before = self.where(explorer)
+            far = explorer.camera.distance()
+            xy = self.click(explorer, "Saturn")
+            self.assertEqual(box.names[box.selected], "Saturn")
+            self.assertFalse(explorer.camera.free)
+            np.testing.assert_allclose(self.where(explorer), before, rtol=1e-12, atol=1e-3)
+            self.assert_facing(explorer, "Saturn")
+            self.assertGreater(explorer.camera.distance(), 0.5 * far)
+            self.frames(2, explorer=explorer)
+            centre = self.on_screen(explorer, "Saturn")
+            self.assertAlmostEqual(centre[0], WIDTH / 2.0, delta=1.0)
+            self.assertAlmostEqual(centre[1], HEIGHT / 2.0, delta=1.0)
+            self.assertGreater(np.hypot(*(xy - centre)), 20.0)
+            for _ in range(30):
+                explorer.update(1.0 / 60.0)
+            self.assertGreater(explorer.camera.distance(), 0.5 * far)
+        finally:
+            explorer.sandbox.release()
+
+    def test_a_double_click_flies_in_and_a_slow_second_click_does_not(self):
+        explorer = self.fresh()
+        try:
+            self.click(explorer, "Saturn")
+            self.frames(1, explorer=explorer)
+            far = explorer.camera.distance()
+            explorer.clock += main.DOUBLE_CLICK_S + 0.1
+            self.click(explorer, "Saturn")
+            self.assertAlmostEqual(explorer.camera.distance(), far, delta=1e-6 * far)
+            with self.assertLogs("main", level="INFO") as logs:
+                self.click(explorer, "Saturn")
+            self.assertTrue(any("double-click on Saturn: the camera flies in" in line for line in logs.output))
+            saturn = explorer.scene.get("Saturn")
+            self.assertAlmostEqual(explorer.camera.distance(), render.SIZED_VIEW_RADII * saturn.radius_eq)
+            self.assertIsNone(explorer.last_click)
+        finally:
+            explorer.sandbox.release()
+
+    def test_keys_that_change_the_selection_also_keep_the_camera_in_place(self):
+        explorer = self.fresh()
+        try:
+            box = explorer.sandbox
+            box.select(box.index_of["Jupiter"], "test")
+            explorer.camera.focus(explorer.scene.get("Jupiter"))
+            self.frames(1, explorer=explorer)
+            before = self.where(explorer)
+            self.assertTrue(self.press(glfw.KEY_HOME, explorer=explorer))
+            self.assertEqual(box.names[box.selected], "Sun")
+            np.testing.assert_allclose(self.where(explorer), before, rtol=1e-12, atol=1e-3)
+            self.assert_facing(explorer, "Sun")
+            before = self.where(explorer)
+            box.select(box.index_of["Io"], "test")
+            explorer.sync_focus()
+            np.testing.assert_allclose(self.where(explorer), before, rtol=1e-12, atol=1e-3)
+            self.assert_facing(explorer, "Io")
+        finally:
+            explorer.sandbox.release()
+
+    def test_turning_to_a_body_from_inside_it_steps_out_to_the_closest_view(self):
+        explorer = self.fresh()
+        try:
+            box = explorer.sandbox
+            earth = explorer.scene.get("Earth")
+            box.select(box.index_of["Earth"], "test")
+            explorer.camera.focus(earth)
+            self.frames(1, explorer=explorer)
+            moon = explorer.scene.get("Moon")
+            explorer.camera.focus(moon, 1.3)
+            inside = np.asarray(earth.world, dtype=float) - np.asarray(moon.world, dtype=float)
+            explorer.camera.free_eye = inside + 0.5 * earth.radius_eq * inside / np.linalg.norm(inside)
+            explorer.camera.free = True
+            explorer.camera.retarget(earth)
+            self.assertAlmostEqual(explorer.camera.distance(), 1.2 * earth.radius_eq)
+            self.assertFalse(explorer.camera.free)
+        finally:
+            explorer.sandbox.release()
+
+    def test_wasd_flies_the_camera_and_shift_goes_four_times_as_fast(self):
+        explorer = self.fresh()
+        try:
+            box = explorer.sandbox
+            earth = explorer.scene.get("Earth")
+            box.select(box.index_of["Earth"], "test")
+            explorer.camera.focus(earth)
+            box.time.paused = True
+            self.frames(1, explorer=explorer)
+            camera = explorer.camera
+            start = camera.distance()
+            gap = explorer.camera_gap()
+            self.assertAlmostEqual(gap, start - earth.radius_eq, delta=1e-6 * start)
+            self.assertTrue(explorer.fly({glfw.KEY_W}, 0.1))
+            self.assertTrue(camera.free)
+            self.assertEqual(box.message, main.FREE_ROAM_TEXT)
+            self.assertAlmostEqual(camera.distance(), start - 0.1 * render.FLY_RATE * gap, delta=1e-6 * start)
+            box.message = ""
+            gap = explorer.camera_gap()
+            before = camera.distance()
+            explorer.fly({glfw.KEY_S, glfw.KEY_LEFT_SHIFT}, 0.05)
+            self.assertAlmostEqual(camera.distance(), before + 0.05 * render.FLY_FAST * render.FLY_RATE * gap,
+                                   delta=1e-6 * start)
+            self.assertEqual(box.message, "")
+            right, up, forward = camera.axes()
+            here = camera.eye()
+            gap = explorer.camera_gap()
+            explorer.fly({glfw.KEY_D, glfw.KEY_E}, 0.02)
+            step = camera.eye() - here
+            np.testing.assert_allclose(step / np.linalg.norm(step), (right + up) / np.sqrt(2.0), atol=1e-9)
+            self.assertAlmostEqual(float(np.linalg.norm(step)), 0.02 * gap, delta=1e-6 * gap)
+            here = camera.eye()
+            explorer.fly({glfw.KEY_A, glfw.KEY_Q}, 0.02)
+            step = camera.eye() - here
+            np.testing.assert_allclose(step / np.linalg.norm(step), -(right + up) / np.sqrt(2.0), atol=1e-9)
+            camera.focus(earth)
+            explorer.fly({glfw.KEY_W}, 0.0)
+            angles = (camera.look_yaw, camera.look_pitch)
+            for _ in range(300):
+                explorer.fly({glfw.KEY_W, glfw.KEY_LEFT_SHIFT}, 0.1)
+            self.assertEqual((camera.look_yaw, camera.look_pitch), angles)
+            self.assertGreaterEqual(camera.distance(), 1.2 * earth.radius_eq * (1.0 - 1e-9))
+            self.assertLess(camera.distance(), 1.2 * earth.radius_eq * (1.0 + 1e-9))
+            camera.look(math.pi / render.LOOK_RATE, 0.0)
+            for _ in range(40):
+                explorer.fly({glfw.KEY_W}, 0.1)
+            self.assertGreater(camera.distance(), 2.0 * earth.radius_eq)
+            self.assertFalse(explorer.fly(set(), 0.1))
+            self.assertFalse(explorer.fly({glfw.KEY_W, glfw.KEY_S}, 0.1))
+        finally:
+            explorer.sandbox.release()
+
+    def test_right_drag_looks_around_and_left_drag_circles_the_body_again(self):
+        explorer = self.fresh()
+        try:
+            box = explorer.sandbox
+            box.select(box.index_of["Mars"], "test")
+            explorer.camera.focus(explorer.scene.get("Mars"))
+            box.time.paused = True
+            self.frames(1, explorer=explorer)
+            centre = self.on_screen(explorer, "Mars")
+            explorer.look(40.0, 0.0)
+            self.assertTrue(explorer.camera.free)
+            self.assertEqual(box.message, main.FREE_ROAM_TEXT)
+            self.frames(1, explorer=explorer)
+            moved = self.on_screen(explorer, "Mars")
+            self.assertLess(moved[0], centre[0] - 50.0)
+            self.assertLess(abs(moved[1] - centre[1]), 0.5 * abs(moved[0] - centre[0]))
+            explorer.look(-40.0, 30.0)
+            self.frames(1, explorer=explorer)
+            moved = self.on_screen(explorer, "Mars")
+            self.assertAlmostEqual(moved[0], centre[0], delta=1.0)
+            self.assertLess(moved[1], centre[1] - 10.0)
+            where = self.where(explorer)
+            explorer.drag(0.0, 0.0)
+            self.assertFalse(explorer.camera.free)
+            np.testing.assert_allclose(self.where(explorer), where, rtol=1e-12, atol=1e-3)
+            self.assert_facing(explorer, "Mars")
+        finally:
+            explorer.sandbox.release()
+
+    def test_scroll_in_free_roam_moves_forward_and_a_click_faces_a_body_again(self):
+        explorer = self.fresh()
+        try:
+            box = explorer.sandbox
+            jupiter = explorer.scene.get("Jupiter")
+            box.select(box.index_of["Jupiter"], "test")
+            explorer.camera.focus(jupiter, 20.0)
+            box.time.paused = True
+            self.frames(1, explorer=explorer)
+            explorer.fly({glfw.KEY_W}, 0.001)
+            start = explorer.camera.distance()
+            gap = explorer.camera_gap()
+            explorer.zoom(1.0)
+            for _ in range(60):
+                explorer.update(1.0 / 60.0)
+            self.assertAlmostEqual(explorer.camera.distance(), start - (1.0 - render.ZOOM_STEP) * gap,
+                                   delta=1e-6 * start)
+            self.assertTrue(explorer.camera.free)
+            explorer.look(-200.0, 0.0)
+            self.frames(1, explorer=explorer)
+            before = self.where(explorer)
+            explorer.clicked_body()
+            self.assertFalse(explorer.camera.free)
+            np.testing.assert_allclose(self.where(explorer), before, rtol=1e-12, atol=1e-3)
+            self.assert_facing(explorer, "Jupiter")
+        finally:
+            explorer.sandbox.release()
+
+    def test_the_old_a_and_s_keys_toggle_nothing_and_v_and_u_took_their_jobs(self):
+        explorer = self.fresh()
+        try:
+            box = explorer.sandbox
+            arrows, small = box.show_arrows, explorer.show_small
+            for key in (glfw.KEY_W, glfw.KEY_A, glfw.KEY_S, glfw.KEY_D, glfw.KEY_Q, glfw.KEY_E):
+                self.assertFalse(self.press(key, explorer=explorer), key)
+            self.assertEqual((box.show_arrows, explorer.show_small), (arrows, small))
+            self.assertTrue(self.press(glfw.KEY_V, explorer=explorer))
+            self.assertEqual(box.show_arrows, not arrows)
+            self.assertTrue(self.press(glfw.KEY_U, explorer=explorer))
+            self.assertEqual(explorer.show_small, not small)
+            for key in (glfw.KEY_W, glfw.KEY_A, glfw.KEY_S, glfw.KEY_D, glfw.KEY_Q, glfw.KEY_E):
+                self.assertNotIn(key, main.ENGINE_KEYS.values())
+                self.assertFalse(any(key in keys for keys in sandbox.KEYS.values()))
+            labels = [label for label, _ in sandbox.HELP]
+            for label in ("W A S D", "Q / E", "Shift", "Right drag", "Double-click", "V", "U"):
+                self.assertIn(label, labels)
+        finally:
+            explorer.sandbox.release()
+
 
 class UITests(ProgramCase):
     def setUp(self):
@@ -860,7 +1104,7 @@ class RestartTests(ProgramCase):
             box.select(box.index_of["Phobos"], "test")
             explorer.sync_focus()
             self.press(glfw.KEY_DELETE, explorer=explorer)
-            for key in (glfw.KEY_T, glfw.KEY_A, glfw.KEY_I, glfw.KEY_H, glfw.KEY_P, glfw.KEY_S, glfw.KEY_G,
+            for key in (glfw.KEY_T, glfw.KEY_V, glfw.KEY_I, glfw.KEY_H, glfw.KEY_P, glfw.KEY_U, glfw.KEY_G,
                         glfw.KEY_L, glfw.KEY_O, glfw.KEY_Z, glfw.KEY_F):
                 self.press(key, explorer=explorer)
             explorer.zoom(-4.0)
@@ -1439,6 +1683,7 @@ class ScenarioTests(ProgramCase):
         box = explorer.sandbox
         try:
             box.select(box.index_of["Jupiter"], "test")
+            explorer.camera.focus(explorer.scene.get("Jupiter"))
             self.frames(1, explorer=explorer)
             camera = explorer.camera
             near = render.SIZED_VIEW_RADII * explorer.scene.get("Jupiter").radius_eq

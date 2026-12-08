@@ -47,9 +47,12 @@ The same list is on screen when you press H.
 
 | Key / mouse | What it does |
 |---|---|
-| Left click | Select the nearest body on screen (only bodies that are drawn, as a sphere or an icon); a drag of more than 4 pixels does not count as a click |
-| Left drag | Turn the camera around the selected body |
-| Scroll | Zoom in / out, ×2 per wheel click, eased so each click is mostly done within a fifth of a second (no closer than 1.2 radii; if the body grows past the camera, as a black hole does when you raise its mass, the camera moves back to that distance) |
+| Left click | Select the nearest body on screen (only bodies that are drawn, as a sphere or an icon); a drag of more than 4 pixels does not count as a click. The camera stays where it is and turns so the body is in the middle; drag and scroll then work around that body. Clicking a body also ends free roam |
+| Double-click | Fly to the body (4 radii away; 16 for a black hole) |
+| Left drag | Turn the camera around the selected body (in free roam, it first turns to face the body) |
+| Right drag | Look around: the camera turns where it stands (free roam) |
+| W A S D | Free roam: fly forward, left, back, right. Q / E fly down / up, and Shift flies 4 times as fast. The speed is the distance to the nearest surface per second, so you slow down near a body and never pass into the selected one; the camera still moves along with the selected body |
+| Scroll | Zoom in / out, ×2 per wheel click, eased so each click is mostly done within a fifth of a second (no closer than 1.2 radii; if the body grows past the camera, as a black hole does when you raise its mass, the camera moves back to that distance). In free roam it moves the camera forward / back instead |
 | Time bar (top) | Click: slower, pause / play, faster, restart; it shows the date and the speed, e.g. "2 days/s (×172,800)" |
 | Body panel (right) | Click: mass ×10, mass ×0.1, delete; it shows the selected body's numbers, and for the Sun and the planets NASA's facts about them. Greyed buttons do not apply to this body, and hovering any button says why |
 | Tab / Shift+Tab | Select the next / previous body |
@@ -62,7 +65,7 @@ The same list is on screen when you press H.
 | M / Shift+M | Multiply / divide the selected body's mass by 10 |
 | Delete or X | Delete the selected body (its moons move to its parent) |
 | T | Orbit trails: off / selected system / all bodies |
-| A | Gravity arrows on / off (they show once you zoom in on the selected body) |
+| V | Gravity arrows on / off (they show once you zoom in on the selected body); this was A before free roam took W A S D |
 | I | Body panel on / off |
 | H | Show / hide the controls list |
 | F | The Sun's live surface (boiling granulation, darker edge, moving corona and loops at the edge), sunspots, flares and CMEs on / off |
@@ -72,8 +75,8 @@ The same list is on screen when you press H.
 | L | Sunlight: inverse-square fall-off / flat |
 | O | Ring optical depth shown ×1 / ×100 / ×10,000 (makes the faint rings visible) |
 | P | Orbit rings and a black hole's Einstein ring on / off |
-| S | Small moons (the 415 with no measured size): hidden / shown |
-| Z | Depth-precision demo on / off (selects Earth) |
+| U | Small moons (the 415 with no measured size): hidden / shown; this was S before free roam took W A S D |
+| Z | Depth-precision demo on / off (selects Earth and flies to it) |
 | `[` / `]` | Demo near plane: halve / double |
 | Esc | Quit |
 

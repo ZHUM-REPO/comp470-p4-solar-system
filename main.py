@@ -40,6 +40,11 @@ SLOW_FRAME_LOG_GAP_S = 5.0
 STATS_EVERY_S = 30.0
 GL_CHECK_EVERY = 600
 RESTART_CONFIRM_S = ui.RESTART_CONFIRM_S
+DOUBLE_CLICK_S = 0.4
+FLY_KEYS = ((glfw.KEY_D, (1.0, 0.0, 0.0)), (glfw.KEY_A, (-1.0, 0.0, 0.0)), (glfw.KEY_E, (0.0, 1.0, 0.0)),
+            (glfw.KEY_Q, (0.0, -1.0, 0.0)), (glfw.KEY_W, (0.0, 0.0, 1.0)), (glfw.KEY_S, (0.0, 0.0, -1.0)))
+FAST_KEYS = (glfw.KEY_LEFT_SHIFT, glfw.KEY_RIGHT_SHIFT)
+FREE_ROAM_TEXT = "free roam: W A S D to move, Q / E down / up, Shift faster; click a body to face it again"
 EVENT_MESSAGE_S = 2.0
 MAX_FPS = 360
 FPS_WINDOW_S = 0.5
@@ -53,7 +58,12 @@ MAX_UI_SCALE = 3.0
 ENGINE_HELP = [
     ("", ""),
     ("Left drag", "turn the camera around the selected body"),
-    ("Scroll", "zoom in / out (eased)"),
+    ("Right drag", "look around (free roam)"),
+    ("W A S D", "free roam: forward, left, back, right"),
+    ("Q / E", "free roam: down / up"),
+    ("Shift", "free roam: 4x faster"),
+    ("Double-click", "fly to the body"),
+    ("Scroll", "zoom in / out (eased); in free roam, forward / back"),
     ("Click the time bar", "slower, pause / play, faster, restart"),
     ("Click the body panel", "mass x10 / x0.1, delete"),
     ("R", f"restart from {ui.START_TEXT} (press twice within {RESTART_CONFIRM_S:g} s)"),
@@ -64,7 +74,7 @@ ENGINE_HELP = [
     ("O", "ring optical depth shown x1 / x100 / x10000"),
     ("F", "the Sun's live surface, spots and flares on / off"),
     ("P", "orbit rings and a black hole's Einstein ring on / off"),
-    ("S", "small moons (no measured size): hidden / shown"),
+    ("U", "small moons (no measured size): hidden / shown"),
     ("Z", "depth-precision demo on / off"),
     ("[ / ]", "demo near plane: halve / double"),
     ("Esc", "quit"),
@@ -126,7 +136,7 @@ ENGINE_KEYS = {
     "O": glfw.KEY_O,
     "P": glfw.KEY_P,
     "R": glfw.KEY_R,
-    "S": glfw.KEY_S,
+    "U": glfw.KEY_U,
     "Z": glfw.KEY_Z,
     "[": glfw.KEY_LEFT_BRACKET,
     "]": glfw.KEY_RIGHT_BRACKET,
@@ -193,6 +203,7 @@ class Explorer:
         self.fps_frames = 0
         self.restart_until = None
         self.restarts = 0
+        self.last_click = None
         self.renderer = Renderer(ctx)
         self.start_world(self.new_world())
         extend_help()
@@ -278,13 +289,69 @@ class Explorer:
             return
         body = self.scene.bodies[selected]
         if body is not self.camera.body:
+            self.camera.retarget(body)
+
+    def selected_body(self):
+        selected = self.sandbox.selected
+        if 0 <= selected < len(self.scene.bodies):
+            return self.scene.bodies[selected]
+        log.error("the sandbox selects index %d but the scene has %d bodies", selected, len(self.scene.bodies))
+        return None
+
+    def clicked_body(self):
+        body = self.selected_body()
+        if body is None:
+            return
+        double = (self.last_click is not None and self.last_click[0] == body.name
+                  and self.clock - self.last_click[1] <= DOUBLE_CLICK_S)
+        self.last_click = None if double else (body.name, self.clock)
+        if double:
+            log.info("double-click on %s: the camera flies in", body.name)
             self.camera.focus(body)
+        elif body is not self.camera.body or self.camera.free:
+            self.camera.retarget(body)
+
+    def say_free_roam(self):
+        self.sandbox.say(FREE_ROAM_TEXT)
+
+    def camera_gap(self):
+        bodies = self.scene.bodies
+        where = np.asarray(self.camera.origin(), dtype=float) + self.camera.eye()
+        world = np.asarray(self.sandbox.world, dtype=float)
+        if len(world) != len(bodies):
+            return self.camera.distance()
+        key = (id(self.scene), len(bodies))
+        if getattr(self, "_gap_key", None) != key:
+            self._gap_key = key
+            self._gap_radius = np.array([body.radius_eq if body.has_size else 0.0 for body in bodies], dtype=float)
+        sized = self._gap_radius > 0.0
+        gaps = [self.camera.distance()]
+        if sized.any():
+            gaps.append(float(np.min(np.abs(np.linalg.norm(world[sized] - where, axis=1) - self._gap_radius[sized]))))
+        return min(gaps)
+
+    def fly(self, held, dt):
+        move = np.zeros(3)
+        for key, way in FLY_KEYS:
+            if key in held:
+                move += way
+        if not move.any() or self.ui.captured:
+            return False
+        fast = any(key in held for key in FAST_KEYS)
+        if self.camera.fly(move, dt, self.camera_gap(), fast):
+            self.say_free_roam()
+        return True
+
+    def look(self, dx, dy):
+        if self.ui.captured:
+            return
+        if self.camera.look(dx, dy):
+            self.say_free_roam()
 
     def rebuild_scene(self, reason):
         log.error("scene and sandbox differ (%s); rebuilding the scene from the sandbox's %d records", reason,
                   len(self.sandbox.records))
         self.scene = Scene.from_records(self.sandbox.records, self.sandbox.local, self.physics.local_velocities())
-        self.camera.body = None
         self.sync_focus()
 
     def on_sandbox_event(self, event):
@@ -348,12 +415,11 @@ class Explorer:
         if 0 <= selected < len(self.scene.bodies) and self.scene.bodies[selected].name == watched:
             self.camera.body = self.scene.bodies[selected]
         else:
-            self.camera.body = None
             self.sync_focus()
         log.info("scene rebuilt from the sandbox (%s): %d bodies, %d stars; the camera %s", reason,
                  len(self.scene.bodies), len(self.scene.stars()),
                  "keeps its view" if self.camera.body is not None and self.camera.body.name == watched else
-                 "moved to the selected body")
+                 "stays where it was and turns to the selected body")
 
     def has_black_hole(self):
         return any(body.kind == "black hole" and body.has_size for body in self.scene.bodies)
@@ -535,7 +601,7 @@ class Explorer:
             self.fps_since, self.fps_frames = now, 0
 
     def zoom(self, dy):
-        self.camera.zoom(dy)
+        self.camera.zoom(dy, self.camera_gap() if self.camera.free else None)
 
     def on_button(self, button, pressed, cursor):
         if button == glfw.MOUSE_BUTTON_LEFT:
@@ -549,7 +615,7 @@ class Explorer:
                 return
         action = glfw.PRESS if pressed else glfw.RELEASE
         if self.sandbox.on_mouse_button(button, action, 0, (float(cursor[0]), float(cursor[1]))):
-            self.sync_focus()
+            self.clicked_body()
 
     def on_key(self, key, mods, repeat):
         if self.sandbox.on_key(key, glfw.REPEAT if repeat else glfw.PRESS, mods):
@@ -577,7 +643,7 @@ class Explorer:
         elif key == glfw.KEY_F:
             state = "on" if self.renderer.toggle_star_fx() else "off"
             self.sandbox.say(f"the Sun's live surface, spots and flares {state}")
-        elif key == glfw.KEY_S:
+        elif key == glfw.KEY_U:
             self.toggle_small_moons()
         elif key == glfw.KEY_Z:
             self.toggle_depth_demo()
@@ -593,7 +659,7 @@ class Explorer:
             if self.sandbox.selected != target:
                 log.info("depth demo: selecting %s, the body that holds the hidden sphere", SHELL_BODY)
                 self.sandbox.select(target, "depth demo")
-                self.sync_focus()
+                self.camera.focus(self.scene.bodies[target])
         self.renderer.toggle_depth_demo()
 
     def update(self, dt):
@@ -637,7 +703,7 @@ class Explorer:
         count = sum(1 for body in self.scene.bodies if body.kind == "moon" and not body.has_size)
         log.info("small moons (%d with no measured size) %s", count, "shown" if self.show_small else "hidden")
         self.sandbox.say(f"{count} small moons with no measured size {'shown' if self.show_small else 'hidden'}"
-                         f"{'' if self.show_small else ' (still simulated; Tab or S shows them)'}")
+                         f"{'' if self.show_small else ' (still simulated; Tab or U shows them)'}")
 
     def view_masks(self):
         kinds = np.array(self.sandbox.kinds, dtype=object)
@@ -803,6 +869,8 @@ class Window(App):
         self.explorer.hover(x, y)
         if glfw.MOUSE_BUTTON_LEFT in self.buttons:
             self.explorer.drag(dx, dy)
+        elif glfw.MOUSE_BUTTON_RIGHT in self.buttons:
+            self.explorer.look(dx, dy)
 
     def on_scroll(self, dy):
         self.explorer.zoom(dy)
@@ -814,6 +882,7 @@ class Window(App):
         self.explorer.on_key(key, mods, repeat)
 
     def update(self, dt):
+        self.explorer.fly(self.keys, dt)
         self.explorer.update(dt)
 
     def content_scale(self):

@@ -4,7 +4,7 @@ This is the controls list for the README. Member 4 can paste it into the README'
 
 | Key / mouse | What it does |
 |---|---|
-| Left click | Select the nearest body on screen, among the bodies that are drawn (changed by ZZ on 6 December 2026). A drag of more than 4 pixels does not count as a click, so it is still free for rotating the camera. |
+| Left click | Select the nearest body on screen, among the bodies that are drawn (changed by ZZ on 6 December 2026). A drag of more than 4 pixels does not count as a click, so it is still free for rotating the camera. Since 8 December 2026 the camera stays where it is and turns to the body (ZZ's `main.py`). |
 | Tab / Shift+Tab | Select the next / previous body |
 | Backspace | Select the parent of the selected body (moon → planet → Sun) |
 | Home | Select the Sun |
@@ -15,7 +15,7 @@ This is the controls list for the README. Member 4 can paste it into the README'
 | Shift+M | Divide the selected body's mass by 10 |
 | Delete or X | Delete the selected body (its moons move to its parent) |
 | T | Orbit trails: off / selected system / all bodies |
-| A | Gravity arrows on / off; they show only once you zoom in on the selected body (changed by ZZ on 6 December 2026) |
+| V | Gravity arrows on / off; they show only once you zoom in on the selected body (changed by ZZ on 6 December 2026). The key was A until 8 December 2026, when ZZ's free-roam camera took W A S D |
 | I | Body panel (formerly the info panel) on / off |
 | H | Show / hide the controls list on screen |
 

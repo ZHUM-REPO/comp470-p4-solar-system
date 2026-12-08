@@ -11,7 +11,7 @@ import blackhole
 import holeview
 from blackhole import C_KM_S, C_SOURCE, LENS_SOURCE, LIMB_BENDING_ARCSEC, LIMB_BENDING_SOURCE
 from assets import EARTH_CORE_RADIUS_KM, SHARP, SHARP_WIDTH, SHELL_BODY, shadow_bands, shape_path, sharp_path, texture_path
-from common import Orbit, perspective, scale, setu, translate
+from common import Orbit, look_at, perspective, scale, setu, translate
 from shading import (MAX_SPOTS, Textured, cap_mesh, load_glb, load_image, load_stl, mean_reflectance, ring_mesh,
                      textured_sphere)
 from sky import Sky
@@ -65,6 +65,13 @@ CME_LAYERS = ((1.0, 1.0, 0.5), (0.985, 0.7, 0.4), (0.97, 0.4, 0.35))
 SIZED_VIEW_RADII = 4.0
 UNSIZED_VIEW_FRACTION = 0.02
 UNSIZED_VIEW_MIN_KM = 1000.0
+MIN_VIEW_RADII = 1.2
+MAX_PITCH = 1.5
+LOOK_RATE = 0.008
+FLY_RATE = 1.0
+FLY_FAST = 4.0
+FLY_MIN_GAP_KM = 0.5
+FLY_MAX_DT = 0.1
 STATS_EVERY = 300
 
 ICON_VERTEX_SHADER = """
@@ -211,12 +218,27 @@ def striped_sphere(stripes=STRIPES, nlat=SPHERE_LAT, nlon=SPHERE_LON):
     return (positions, normals, uv, triangles[band == 0]), (positions, normals, uv, triangles[band == 1])
 
 
+def direction(yaw, pitch):
+    cp = math.cos(pitch)
+    return np.array([cp * math.sin(yaw), math.sin(pitch), cp * math.cos(yaw)])
+
+
+def angles_of(vector):
+    x, y, z = (float(v) for v in vector)
+    return math.atan2(x, z), math.atan2(y, math.hypot(x, z))
+
+
 class FocusCamera:
     def __init__(self, yaw=0.6, pitch=0.4):
         self.orbit = Orbit(dist=1.0, yaw=yaw, pitch=pitch)
         self.body = None
         self.target_dist = self.orbit.dist
         self.last_dist = self.orbit.dist
+        self.free = False
+        self.free_eye = np.zeros(3)
+        self.look_yaw = yaw
+        self.look_pitch = pitch
+        self.dolly = 0.0
 
     def radius(self):
         if self.body is None or not self.body.has_size:
@@ -224,10 +246,94 @@ class FocusCamera:
         return self.body.radius_eq
 
     def min_distance(self):
-        return 1.2 * self.radius()
+        return MIN_VIEW_RADII * self.radius()
+
+    def distance(self):
+        return float(np.linalg.norm(self.eye()))
+
+    def face(self, offset):
+        offset = np.asarray(offset, dtype=float)
+        length = float(np.linalg.norm(offset))
+        if length > 0.0 and math.isfinite(length):
+            yaw, pitch = angles_of(offset)
+            self.orbit.yaw, self.orbit.pitch = yaw, float(np.clip(pitch, -MAX_PITCH, MAX_PITCH))
+        else:
+            length = self.min_distance()
+        self.orbit.dist = float(np.clip(length, self.min_distance(), MAX_DISTANCE))
+        self.target_dist = self.last_dist = self.orbit.dist
+        self.free = False
+        self.dolly = 0.0
+
+    def retarget(self, body):
+        if self.body is None:
+            self.focus(body)
+            return
+        where = np.asarray(self.origin(), dtype=float) + self.eye()
+        before = self.body.name
+        self.body = body
+        self.face(where - np.asarray(body.world, dtype=float))
+        log.info("camera turned from %s to %s and stays where it was, %.6g km from it", before, body.name,
+                 self.orbit.dist)
+
+    def go_free(self):
+        if self.free:
+            return False
+        self.free_eye = self.orbit.eye().astype(float)
+        self.look_yaw, self.look_pitch = self.orbit.yaw, self.orbit.pitch
+        self.free = True
+        self.dolly = 0.0
+        log.info("camera in free roam, %.6g km from %s", float(np.linalg.norm(self.free_eye)),
+                 self.body.name if self.body is not None else "the origin")
+        return True
+
+    def go_orbit(self):
+        if not self.free:
+            return False
+        self.face(self.free_eye)
+        log.info("camera back to circling %s, %.6g km from it", self.body.name if self.body is not None else
+                 "the origin", self.orbit.dist)
+        return True
+
+    def axes(self):
+        rows = np.asarray(self.view(), dtype=float)[:3, :3]
+        return rows[0], rows[1], -rows[2]
+
+    def look(self, dx, dy):
+        entered = self.go_free()
+        self.look_yaw -= float(dx) * LOOK_RATE
+        self.look_pitch = float(np.clip(self.look_pitch + float(dy) * LOOK_RATE, -MAX_PITCH, MAX_PITCH))
+        return entered
+
+    def fly(self, move, dt, gap, fast=False):
+        move = np.asarray(move, dtype=float)
+        if not move.any():
+            return False
+        entered = self.go_free()
+        right, up, forward = self.axes()
+        way = move[0] * right + move[1] * up + move[2] * forward
+        length = float(np.linalg.norm(way))
+        if length == 0.0:
+            return entered
+        speed = max(float(gap), FLY_MIN_GAP_KM) * FLY_RATE * (FLY_FAST if fast else 1.0)
+        self.free_eye = self.free_eye + way / length * speed * min(max(float(dt), 0.0), FLY_MAX_DT)
+        self.hold_off()
+        return entered
+
+    def hold_off(self):
+        floor = min(self.min_distance(), MAX_DISTANCE)
+        length = float(np.linalg.norm(self.free_eye))
+        if length > MAX_DISTANCE:
+            self.free_eye = self.free_eye * (MAX_DISTANCE / length)
+        elif length < floor:
+            if length > 0.0:
+                self.free_eye = self.free_eye * (floor / length)
+            else:
+                self.free_eye = direction(self.look_yaw, self.look_pitch) * floor
 
     def focus(self, body, distance_radii=None):
         self.body = body
+        self.free = False
+        self.dolly = 0.0
         if distance_radii is None:
             distance_radii = HOLE_VIEW_RADII if body.kind == "black hole" else SIZED_VIEW_RADII
         if body.has_size:
@@ -242,21 +348,37 @@ class FocusCamera:
         if yaw is not None:
             self.orbit.yaw = float(yaw)
         if pitch is not None:
-            self.orbit.pitch = float(np.clip(pitch, -1.5, 1.5))
+            self.orbit.pitch = float(np.clip(pitch, -MAX_PITCH, MAX_PITCH))
+        self.free = False
+        self.dolly = 0.0
         self.orbit.dist = float(np.clip(distance, self.min_distance(), MAX_DISTANCE))
         self.target_dist = self.last_dist = self.orbit.dist
         log.info("camera %.6g km from %s, yaw %.3f rad, pitch %.3f rad", self.orbit.dist,
                  self.body.name if self.body is not None else "the origin", self.orbit.yaw, self.orbit.pitch)
 
     def drag(self, dx, dy):
+        self.go_orbit()
         self.orbit.drag(dx, dy)
 
-    def zoom(self, dy):
+    def zoom(self, dy, gap=None):
+        if self.free:
+            scale_km = self.distance() if gap is None else max(float(gap), FLY_MIN_GAP_KM)
+            self.dolly += scale_km * (1.0 - ZOOM_STEP ** float(dy))
+            return
         self.adopt_outside_change()
         self.target_dist = float(np.clip(self.target_dist * ZOOM_STEP ** float(dy), self.min_distance(),
                                          MAX_DISTANCE))
 
     def update(self, dt):
+        if self.free:
+            if self.dolly != 0.0:
+                part = self.dolly * (1.0 - math.exp(-max(float(dt), 0.0) / ZOOM_EASE_S))
+                if abs(self.dolly - part) <= ZOOM_SNAP * max(self.distance(), 1.0):
+                    part = self.dolly
+                self.free_eye = self.free_eye + self.axes()[2] * part
+                self.dolly -= part
+                self.hold_off()
+            return
         self.adopt_outside_change()
         target = float(np.clip(self.target_dist, self.min_distance(), MAX_DISTANCE))
         self.target_dist = target
@@ -275,10 +397,14 @@ class FocusCamera:
 
     def keep_outside(self):
         floor = min(self.min_distance(), MAX_DISTANCE)
-        if self.body is None or self.orbit.dist >= floor:
+        if self.body is None or self.distance() >= floor:
             return False
         log.info("camera moved back from %.6g km to %.6g km: %s has grown, and that is as close as the view goes",
-                 self.orbit.dist, floor, self.body.name)
+                 self.distance(), floor, self.body.name)
+        if self.free:
+            self.hold_off()
+            self.dolly = 0.0
+            return True
         self.orbit.dist = floor
         self.target_dist = max(self.target_dist, floor)
         self.last_dist = floor
@@ -288,13 +414,17 @@ class FocusCamera:
         return self.body.world if self.body is not None else np.zeros(3)
 
     def eye(self):
+        if self.free:
+            return self.free_eye.copy()
         return self.orbit.eye()
 
     def view(self):
+        if self.free:
+            return look_at(self.free_eye, self.free_eye - direction(self.look_yaw, self.look_pitch))
         return self.orbit.view()
 
     def world_view(self):
-        view = np.array(self.orbit.view(), dtype=np.float64)
+        view = np.array(self.view(), dtype=np.float64)
         view[:3, 3] -= view[:3, :3] @ np.asarray(self.origin(), dtype=np.float64)
         return view
 

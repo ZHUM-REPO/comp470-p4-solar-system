@@ -111,13 +111,13 @@ KEYS = {
     "mass": [glfw.KEY_M],
     "delete": [glfw.KEY_DELETE, glfw.KEY_X],
     "trails": [glfw.KEY_T],
-    "arrows": [glfw.KEY_A],
+    "arrows": [glfw.KEY_V],
     "panel": [glfw.KEY_I],
     "help": [glfw.KEY_H],
 }
 
 HELP = [
-    ("Left click", "select the nearest body (icon or sphere) on screen"),
+    ("Left click", "select the nearest body on screen; the camera stays and turns to it"),
     ("Tab / Shift+Tab", "select next / previous body"),
     ("Backspace", "select the parent of the selected body"),
     ("Home", "select the Sun"),
@@ -126,7 +126,7 @@ HELP = [
     ("M / Shift+M", "multiply / divide the selected mass by 10"),
     ("Delete or X", "delete the selected body"),
     ("T", "trails: off / selected system / all bodies"),
-    ("A", "gravity arrows on / off (they show once you zoom in)"),
+    ("V", "gravity arrows on / off (they show once you zoom in)"),
     ("I", "info panel on / off"),
     ("H", "show / hide this list"),
 ]
