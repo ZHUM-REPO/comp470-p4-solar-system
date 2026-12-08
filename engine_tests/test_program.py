@@ -6,6 +6,7 @@ import math
 import types
 import time
 import unittest
+import warnings
 from unittest import mock
 from datetime import datetime, timedelta
 
@@ -18,6 +19,7 @@ import blackhole
 import facts
 import holeview
 import hud
+import kepler
 import assets
 import main
 import render
@@ -1314,7 +1316,8 @@ class ScenarioTests(ProgramCase):
             self.assertEqual(lines[-1], holeview.SOURCE)
             panel, header = ui.panel_lines(box)
             self.assertIsNone(header)
-            self.assertEqual(panel, box.info_lines())
+            self.assertEqual(panel, [ui.HOLE_ROTATION if line.startswith("rotation period:") else line
+                                     for line in box.info_lines()])
             hole = explorer.scene.get("Sun")
             explorer.camera.look_from(4.0 * hole.radius_eq)
             self.frames(1, explorer=explorer)
@@ -1325,7 +1328,8 @@ class ScenarioTests(ProgramCase):
             self.frames(1, explorer=explorer)
             hole = explorer.scene.get("Sun")
             lines = [payload for _, payload in explorer.ui.formula["lines"]]
-            self.assertIn(f"R = {hole.radius_eq:,.3f} km (horizon); D = {explorer.hole_here(hole):,.1f} km (you)", lines)
+            self.assertIn(f"R = {hud.sci(hole.radius_eq, 4)} km (horizon); D = {hud.sci(explorer.hole_here(hole), 3)} km (you)",
+                          lines)
             self.assertIn("R = 5.907 km (horizon)", "\n".join(lines))
             self.assertNotIn("hole marks", explorer.renderer.extras_failed)
             self.assertEqual(self.ctx.error, "GL_NO_ERROR")
@@ -1356,6 +1360,131 @@ class ScenarioTests(ProgramCase):
         finally:
             explorer.sandbox.release()
 
+    def test_the_black_holes_panel_does_not_give_it_the_suns_rotation(self):
+        explorer = self.fresh()
+        box = explorer.sandbox
+        try:
+            box.select(box.index_of["Sun"], "test")
+            before, _ = ui.panel_lines(box)
+            spin = [line for line in before if line.startswith("rotation period:")]
+            self.assertEqual(len(spin), 1)
+            self.assertIn(" h (", spin[0])
+            explorer.run_scenario("black_hole")
+            self.frames(1, explorer=explorer)
+            lines, header = ui.panel_lines(box)
+            self.assertIsNone(header)
+            self.assertEqual([line for line in lines if line.startswith("rotation period:")],
+                             ["rotation period: none (modelled as not rotating)"])
+            self.assertEqual(len(lines), len(box.info_lines()))
+            self.assertEqual([c for c in ui.HOLE_ROTATION if c not in hud.CHARSET], [])
+            explorer.run_ui_action("original")
+            self.frames(1, explorer=explorer)
+            box = explorer.sandbox
+            box.select(box.index_of["Sun"], "test")
+            again, _ = ui.panel_lines(box)
+            self.assertEqual([line for line in again if line.startswith("rotation period:")], spin)
+        finally:
+            explorer.sandbox.release()
+
+    def test_the_camera_steps_back_when_a_black_hole_grows_past_it(self):
+        explorer = self.fresh()
+        try:
+            explorer.run_scenario("black_hole")
+            self.frames(2, explorer=explorer)
+            camera = explorer.camera
+            before = explorer.scene.get("Sun").radius_eq
+            start = render.HOLE_VIEW_RADII * before
+            self.assertAlmostEqual(camera.orbit.dist, start)
+            with self.assertLogs("render", level="INFO") as logs:
+                logging.getLogger("render").info("the mass goes up ten times")
+                self.press(glfw.KEY_M, explorer=explorer)
+                self.frames(1, explorer=explorer)
+            self.assertAlmostEqual(explorer.scene.get("Sun").radius_eq / before, 10.0, places=9)
+            self.assertAlmostEqual(camera.orbit.dist, start)
+            self.assertFalse(any("camera moved back" in line for line in logs.output))
+            with self.assertLogs("render", level="INFO") as logs:
+                self.press(glfw.KEY_M, explorer=explorer)
+                self.frames(1, explorer=explorer)
+            hole = explorer.scene.get("Sun")
+            self.assertAlmostEqual(hole.radius_eq / before, 100.0, places=7)
+            self.assertLess(start, hole.radius_eq)
+            self.assertAlmostEqual(camera.orbit.dist, 1.2 * hole.radius_eq)
+            self.assertAlmostEqual(camera.target_dist, 1.2 * hole.radius_eq)
+            moved = [line for line in logs.output if "camera moved back" in line]
+            self.assertEqual(len(moved), 1)
+            self.assertIn("Sun has grown", moved[0])
+            hint = "Sun grew past the camera, so the view moved back; scroll to zoom out"
+            self.assertEqual([text for text in list(explorer.events) + [explorer.sandbox.message] if text == hint], [hint])
+            self.assertEqual([c for c in hint if c not in hud.CHARSET], [])
+            _, ring, disc = explorer.renderer.lens_for(explorer.scene, camera.origin(), camera.eye(), camera.view())
+            self.assertAlmostEqual(disc, math.asin(1.0 / 1.2), places=9)
+            lines = [payload for _, payload in explorer.ui.formula["lines"]]
+            self.assertNotIn("(no ring is seen from inside the horizon)", lines)
+            self.assertIn(f"R = {hud.sci(hole.radius_eq, 4)} km (horizon); D = {hud.sci(1.2 * hole.radius_eq, 3)} km (you)",
+                          lines)
+            with self.assertLogs("render", level="INFO") as logs:
+                logging.getLogger("render").info("three more frames")
+                self.frames(3, explorer=explorer)
+            self.assertFalse(any("camera moved back" in line for line in logs.output))
+            self.assertAlmostEqual(camera.orbit.dist, 1.2 * hole.radius_eq)
+            camera.zoom(-40.0)
+            self.frames(30, explorer=explorer)
+            self.assertGreater(camera.orbit.dist, 10.0 * hole.radius_eq)
+            self.assertFalse(camera.keep_outside())
+        finally:
+            explorer.sandbox.release()
+
+    def test_the_camera_steps_back_when_jupiter_becomes_a_star_around_it(self):
+        explorer = self.fresh()
+        box = explorer.sandbox
+        try:
+            box.select(box.index_of["Jupiter"], "test")
+            self.frames(1, explorer=explorer)
+            camera = explorer.camera
+            near = render.SIZED_VIEW_RADII * explorer.scene.get("Jupiter").radius_eq
+            self.assertIs(camera.body, explorer.scene.get("Jupiter"))
+            self.assertAlmostEqual(camera.orbit.dist, near)
+            with self.assertLogs("render", level="INFO") as logs:
+                self.assertTrue(explorer.run_scenario("jupiter_star"))
+                explorer.update(0.0)
+            star = explorer.scene.get("Jupiter")
+            self.assertIs(camera.body, star)
+            self.assertGreater(star.radius_eq, near)
+            self.assertAlmostEqual(camera.orbit.dist, 1.2 * star.radius_eq)
+            self.assertTrue(any("camera moved back" in line and "Jupiter has grown" in line for line in logs.output))
+            self.frames(3, explorer=explorer)
+            self.assertAlmostEqual(camera.orbit.dist, 1.2 * star.radius_eq)
+        finally:
+            explorer.sandbox.release()
+
+    def test_twice_the_suns_mass_can_be_sped_up_after_the_moon_has_left_the_earth(self):
+        explorer = self.fresh()
+        box = explorer.sandbox
+        try:
+            self.assertTrue(explorer.run_scenario("sun_double"))
+            box.time.speed_index = sandbox.speed_index("1 month")
+            for _ in range(360):
+                explorer.update(4.0 / 60.0)
+            sun, earth, moon = (box.index_of[name] for name in ("Sun", "Earth", "Moon"))
+            self.assertEqual(box.parent_names[moon], "Earth")
+            box.time.speed_index = sandbox.speed_index("10 years")
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", RuntimeWarning)
+                with self.assertNoLogs("kepler", level="WARNING"):
+                    for _ in range(360):
+                        explorer.update(1.0 / 60.0)
+                        self.assertTrue(np.isfinite(box.world).all())
+                        self.assertLess(float(np.linalg.norm(box.world[moon] - box.world[sun])), 3.0 * sandbox.AU_KM)
+                        self.assertLess(float(np.linalg.norm(box.world[earth] - box.world[sun])), 3.0 * sandbox.AU_KM)
+            self.assertTrue(box.rails[earth] and box.rails[moon])
+            bound = math.isfinite(float(kepler.period(box.local[moon], explorer.physics.local_velocities()[moon],
+                                                      box.current_gm(earth) + box.current_gm(moon))[0]))
+            self.assertEqual(explorer.physics.adrift.get("Moon"), None if bound else "Sun")
+            self.in_step(explorer)
+            self.frames(1, explorer=explorer)
+        finally:
+            explorer.sandbox.release()
+
     def test_the_scenario_frames_the_whole_einstein_ring_in_the_default_window(self):
         defaults = inspect.signature(main.App.__init__).parameters
         width, height = defaults["width"].default, defaults["height"].default
@@ -1369,9 +1498,8 @@ class ScenarioTests(ProgramCase):
             box.message = ""
             per_radian = 0.5 * height / math.tan(math.radians(render.FOV) / 2.0)
             ring_px = math.tan(blackhole.einstein_angle(hole.radius_eq, explorer.camera.orbit.dist)) * per_radian
-            status = ui.status_box(box, hud.GlyphAtlas(hud.FONT_PX), width, height)
             self.assertGreater(height / 2.0 - ring_px, ui.MARGIN + ui.BAR_H + ui.GAP)
-            self.assertLess(height / 2.0 + ring_px, status[1])
+            self.assertLess(height / 2.0 + ring_px, height - ui.MARGIN - 4.0 * hud.FONT_PX)
             self.assertGreater(2.0 * ring_px, 0.75 * height)
         finally:
             explorer.sandbox.release()
@@ -1423,7 +1551,9 @@ class LightBendingTests(ProgramCase):
             per_radian = 0.5 * height / math.tan(math.radians(render.FOV) / 2.0)
             self.assertAlmostEqual(x, width / 2.0 - per_radian * math.tan(ring), delta=0.5)
             self.assertAlmostEqual(y, height / 2.0, delta=0.5)
-            self.assertEqual(len(explorer.ui.label_rects), 1)
+            under = explorer.ui.formula_rect
+            self.assertTrue(under[0] < x + ui.LABEL_GAP < under[2] and under[1] < y < under[3])
+            self.assertEqual(explorer.ui.label_rects, [])
             said = explorer.sandbox.message
             self.press(glfw.KEY_B, explorer=explorer)
             self.press(glfw.KEY_B, glfw.MOD_SHIFT, explorer=explorer)
@@ -1450,7 +1580,7 @@ class LightBendingTests(ProgramCase):
             self.assertEqual(box.message, "orbit rings and the Einstein ring on")
             self.frames(1, explorer=explorer)
             self.assertTrue(explorer.ui.formula["drawn"])
-            self.assertEqual(len(explorer.ui.label_rects), 1)
+            self.assertEqual(len(explorer.renderer.hole_labels), 1)
             body, _ = explorer.ui.formula_rows(atlas, explorer.ui.formula, 400.0)
             self.assertNotIn("The ring is off", body[-1][0][0])
             explorer.run_ui_action("original")
@@ -1512,6 +1642,10 @@ class LightBendingTests(ProgramCase):
                 return canvas.pixels()
 
             normal = shoot()
+            (label,) = explorer.ui.label_rects
+            for panel in explorer.ui.panels + [explorer.ui.fps_rect]:
+                self.assertFalse(panel is not None and label[0] < panel[2] and panel[0] < label[2]
+                                 and label[1] < panel[3] and panel[1] < label[3])
             again = shoot()
             explorer.renderer.extras_failed.add("hole marks")
             no_ring = shoot()
@@ -1550,12 +1684,11 @@ class LightBendingTests(ProgramCase):
 
 
 class BendingBoxTests(ProgramCase):
-    ROWS = 7
-
     def setUp(self):
         self.atlas = hud.GlyphAtlas(hud.FONT_PX)
         self.r_s = blackhole.horizon_km(1.32712440018e11)
         self.here = render.HOLE_VIEW_RADII * self.r_s
+        self.rows = 1 + len(holeview.caption(self.r_s, self.here)["lines"])
 
     def controls(self):
         controls = ui.ControlUI()
@@ -1595,7 +1728,10 @@ class BendingBoxTests(ProgramCase):
                 self.assertEqual(rect[2] - rect[0], round(wide), where)
                 if (width, height) != (640, 480):
                     self.assertEqual(controls._formula_cut[0], (), where)
-                    self.assertEqual(rect[3] - rect[1], 2 * ui.PAD + self.ROWS * self.atlas.line_height, where)
+                    body, sources = controls.formula_rows(self.atlas, controls.formula, rect[2] - rect[0] - 2 * ui.PAD)
+                    self.assertEqual(rect[3] - rect[1], 2 * ui.PAD + (len(body) + len(sources)) * self.atlas.line_height,
+                                     where)
+                    self.assertGreaterEqual(len(body) + len(sources), self.rows, where)
                     self.assertTrue(controls.contains((rect[0] + 5, rect[1] + 5)), where)
                     self.assertIsNone(controls.button_at((rect[0] + 5, rect[1] + 5)), where)
         finally:
@@ -1607,26 +1743,33 @@ class BendingBoxTests(ProgramCase):
         try:
             box.select(box.index_of["Sun"], "test")
             controls = self.controls()
-            body, sources, left_out = controls.formula_fit(self.atlas, controls.formula, 398.0, 2000.0)
-            self.assertEqual((len(body), len(sources), left_out), (self.ROWS - 1, 1, []))
-            body, sources, left_out = controls.formula_fit(self.atlas, controls.formula, 398.0,
-                                                           (self.ROWS - 1) * self.atlas.line_height)
-            self.assertEqual((len(body), sources, left_out), (self.ROWS - 1, [], ["the source line"]))
-            body, sources, left_out = controls.formula_fit(self.atlas, controls.formula, 398.0, 60.0)
+            wide, line = 5000.0, self.atlas.line_height
+            body, sources, left_out = controls.formula_fit(self.atlas, controls.formula, wide, 2000.0)
+            self.assertEqual((len(body), len(sources), left_out), (self.rows - 1, 1, []))
+            body, sources, left_out = controls.formula_fit(self.atlas, controls.formula, wide, (self.rows - 1) * line)
+            self.assertEqual((len(body), sources, left_out), (self.rows - 1, [], ["the source line"]))
+            body, sources, left_out = controls.formula_fit(self.atlas, controls.formula, wide, 2.5 * line)
             self.assertEqual((len(body), sources), (2, []))
-            self.assertEqual(left_out, ["the source line", f"{self.ROWS - 3} lines of text"])
-            with self.assertLogs("ui", level="DEBUG") as logs:
-                controls.build(box, self.atlas, 640, 300)
-            self.assertIsNotNone(controls.formula_rect)
+            self.assertEqual(left_out, ["the source line", f"{self.rows - 3} lines of text"])
+            cut = hidden = None
+            for height in range(600, 100, -10):
+                with self.assertLogs("ui", level="DEBUG") as logs:
+                    logging.getLogger("ui").debug("a %d px tall window", height)
+                    controls.build(box, self.atlas, 640, height)
+                if controls.formula_rect is None:
+                    hidden = (height, logs.output)
+                    break
+                status = ui.status_box(box, self.atlas, 640, height)
+                self.assertLessEqual(controls.formula_rect[3], status[1] - ui.GAP, height)
+                if cut is None and controls._formula_cut[0]:
+                    cut = (height, logs.output)
+            self.assertIsNotNone(cut)
             self.assertTrue(any("the black hole's Light bending box leaves out the source line" in line
-                                and "in a 640x300 window" in line for line in logs.output))
-            status = ui.status_box(box, self.atlas, 640, 300)
-            self.assertLessEqual(controls.formula_rect[3], status[1] - ui.GAP)
-            with self.assertLogs("ui", level="DEBUG") as logs:
-                controls.build(box, self.atlas, 500, 180)
-            self.assertIsNone(controls.formula_rect)
-            self.assertTrue(any("no room for the black hole's Light bending box in a 500x180 window" in line
-                                for line in logs.output))
+                                and f"in a 640x{cut[0]} window" in line for line in cut[1]))
+            self.assertIsNotNone(hidden)
+            self.assertLess(hidden[0], cut[0])
+            self.assertTrue(any(f"no room for the black hole's Light bending box in a 640x{hidden[0]} window" in line
+                                for line in hidden[1]))
         finally:
             box.select(start, "test")
 
@@ -1679,7 +1822,63 @@ class BendingBoxTests(ProgramCase):
                 controls.build(box, self.atlas, 1100, 750)
             self.assertIn("the black hole labels failed and is off from now on", logs.output[0])
             self.assertIsNotNone(controls.formula_rect)
+            self.assertIn(controls.formula_rect, controls.panels)
+            self.assertEqual(controls.label_rects, [])
+            self.assertEqual(controls.broken, {"black hole labels"})
         finally:
+            box.select(start, "test")
+
+    def test_a_label_is_left_out_where_a_panel_the_status_box_or_the_frame_rate_would_cover_it(self):
+        box = self.explorer.sandbox
+        start = box.selected
+        green = holeview.EINSTEIN
+
+        def centre(rect):
+            return (rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0
+
+        try:
+            box.select(box.index_of["Sun"], "test")
+            controls = self.controls()
+            controls.fps = 60.0
+            controls.build(box, self.atlas, 1100, 750)
+            status = ui.status_box(box, self.atlas, 1100, 750)
+            taken = controls.panels + [controls.fps_rect, status]
+            self.assertIn(controls.formula_rect, taken)
+            self.assertIn(controls.body_rect, taken)
+            self.assertNotIn(None, taken)
+            free = (controls.formula_rect[2] + 30.0, controls.formula_rect[3] + 150.0)
+            reach = self.atlas.text_width("Einstein ring") + 2 * ui.LABEL_PAD + ui.LABEL_GAP
+            for rect in taken:
+                self.assertFalse(rect[0] < free[0] + reach and free[0] < rect[2] and rect[1] < free[1] + 20
+                                 and free[1] - 20 < rect[3])
+            for rect in taken:
+                controls.hole_labels = [centre(rect) + ("covered", green, "left")]
+                controls.build(box, self.atlas, 1100, 750)
+                self.assertEqual(controls.label_rects, [], rect)
+            edge = controls.formula_rect
+            controls.hole_labels = [(edge[2] - ui.LABEL_GAP - 3.0, edge[3] - 3.0, "half under the box", green, "left")]
+            controls.build(box, self.atlas, 1100, 750)
+            self.assertEqual(controls.label_rects, [])
+            controls.hole_labels = [free + ("Einstein ring", green, "left")]
+            rows = controls.build(box, self.atlas, 1100, 750)
+            (rect,) = controls.label_rects
+            self.assertEqual(rect[0], round(free[0] + ui.LABEL_GAP))
+            np.testing.assert_allclose(rows[0][4:8], ui.LABEL_BOX, atol=1e-6)
+            np.testing.assert_allclose(rows[0][0:2], rect[0:2], atol=1e-6)
+            box.show_help = True
+            controls.build(box, self.atlas, 1100, 750)
+            self.assertEqual(controls.label_rects, [])
+            box.show_help = False
+            controls.menu_open = True
+            controls.build(box, self.atlas, 1100, 750)
+            self.assertEqual(len(controls.label_rects), 1)
+            menu = [panel for panel in controls.panels if panel not in taken]
+            self.assertEqual(len(menu), 1)
+            controls.hole_labels = [centre(menu[0]) + ("under the menu", green, "left")]
+            controls.build(box, self.atlas, 1100, 750)
+            self.assertEqual(controls.label_rects, [])
+        finally:
+            box.show_help = False
             box.select(start, "test")
 
     def test_labels_keep_clear_of_each_other_and_of_the_window_edge(self):
@@ -1692,7 +1891,8 @@ class BendingBoxTests(ProgramCase):
                                 (600.0, 4.0, "kept inside", green, "left"),
                                 (5000.0, 300.0, "far off screen", green, "left")]
         out = ui.UIBuilder(self.atlas)
-        controls.world_labels(out, self.atlas, 1100, 750)
+        box = self.explorer.sandbox
+        controls.world_labels(out, box, self.atlas, 1100, 750)
         rects = controls.label_rects
         self.assertEqual(len(rects), 4)
         height = self.atlas.line_height + 2
@@ -1707,7 +1907,7 @@ class BendingBoxTests(ProgramCase):
                 self.assertFalse(first[0] < second[2] and second[0] < first[2] and first[1] < second[3]
                                  and second[1] < first[3])
         controls.hole_labels = []
-        controls.world_labels(out, self.atlas, 1100, 750)
+        controls.world_labels(out, box, self.atlas, 1100, 750)
         self.assertEqual(controls.label_rects, [])
 
 

@@ -18,7 +18,7 @@ The sky shader reads the star map at β for every pixel at θ. A star exactly be
 | 47.3 km (16 R, where the scenario starts) | 40.5° across |
 | 11.8 km (4 R) | 81.0° across |
 
-**On screen.** The scenario looks at the black hole from 16 R, so the whole ring fits in the default window. The ring is drawn in green and labelled, the horizon is outlined in grey, and a **Light bending** box gives the formula, the ring's width, and R and D for where the camera is.
+**On screen.** The scenario looks at the black hole from 16 R, so the whole ring fits in the default window. The ring is drawn in green and labelled, the horizon is outlined in grey, and a **Light bending** box gives the formula, the ring's width (in arcminutes or arcseconds once it is under a degree), and R and D for where the camera is. The label is left out where a panel would cover it, and if the black hole grows past the camera (its mass can be raised with M), the camera moves back to 1.2 R, the closest it goes.
 
 **Agreement checks.**
 - For the Sun's mass and radius the formula gives 1.75″ for starlight grazing the Sun's edge, the value NASA gives (Cosmic Times 1919 poster). An engine test checks it.

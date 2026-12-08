@@ -273,6 +273,17 @@ class FocusCamera:
         if self.orbit.dist != self.last_dist:
             self.target_dist = self.last_dist = self.orbit.dist
 
+    def keep_outside(self):
+        floor = min(self.min_distance(), MAX_DISTANCE)
+        if self.body is None or self.orbit.dist >= floor:
+            return False
+        log.info("camera moved back from %.6g km to %.6g km: %s has grown, and that is as close as the view goes",
+                 self.orbit.dist, floor, self.body.name)
+        self.orbit.dist = floor
+        self.target_dist = max(self.target_dist, floor)
+        self.last_dist = floor
+        return True
+
     def origin(self):
         return self.body.world if self.body is not None else np.zeros(3)
 

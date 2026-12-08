@@ -166,10 +166,61 @@ class BoxTests(unittest.TestCase):
         self.assertEqual(near["Einstein ring"], "Einstein ring: 2 sqrt(2R/D) = 81.0° across")
         self.assertIn(("formula", "R = 2.953 km (horizon); D = 11.8 km (you)"), holeview.caption(R, 4.0 * R)["lines"])
         heavy = holeview.caption(10.0 * R, 160.0 * R)["lines"]
-        self.assertIn(("formula", "R = 29.533 km (horizon); D = 472.5 km (you)"), heavy)
+        self.assertIn(("formula", "R = 29.53 km (horizon); D = 473 km (you)"), heavy)
         self.assertIn(("formula", "Einstein ring: 2 sqrt(2R/D) = 40.5° across"), heavy)
         across = float(re.search(r"= ([\d.]+)° across", info["lines"][3][1]).group(1))
         self.assertAlmostEqual(across, math.degrees(2.0 * math.sqrt(2.0 * R / (16.0 * R))), delta=0.05)
+
+    def test_the_box_stays_readable_far_away_and_for_a_hole_of_any_size(self):
+        au = 149597870.7
+        far = [payload for _, payload in holeview.caption(R, 80.0 * au)["lines"]]
+        arcsec = math.degrees(2.0 * math.sqrt(2.0 * R / (80.0 * au))) * 3600.0
+        self.assertAlmostEqual(arcsec, 9.1646, places=3)
+        self.assertEqual(far[3], "Einstein ring: 2 sqrt(2R/D) = 9.16 arcsec")
+        self.assertEqual(far[4:6], ["R = 2.953 km (horizon)", "D = 1.20×10¹⁰ km (you)"])
+        middle = [payload for _, payload in holeview.caption(R, 2.0 * R / math.radians(0.25) ** 2)["lines"]]
+        self.assertEqual(middle[3], "Einstein ring: 2 sqrt(2R/D) = 30.0 arcmin")
+        self.assertEqual(middle[4], "R = 2.953 km (horizon); D = 310,238 km (you)")
+        tiny = [payload for _, payload in holeview.caption(1e-8 * R, 16e-8 * R)["lines"]]
+        self.assertEqual(tiny[3], "Einstein ring: 2 sqrt(2R/D) = 40.5° across")
+        self.assertEqual(tiny[4:6], ["R = 2.953×10⁻⁸ km (horizon)", "D = 4.73×10⁻⁷ km (you)"])
+        huge = [payload for _, payload in holeview.caption(1e9 * R, 16e9 * R)["lines"]]
+        self.assertEqual(huge[4:6], ["R = 2.953×10⁹ km (horizon)", "D = 4.73×10¹⁰ km (you)"])
+        speck = [payload for _, payload in holeview.caption(1e-8 * R, 1e12 * R)["lines"]]
+        self.assertEqual(speck[3:5], ["Einstein ring: 2 sqrt(2R/D)", "= 5.83×10⁻⁵ arcsec"])
+        self.assertEqual(speck[5:7], ["R = 2.953×10⁻⁸ km (horizon)", "D = 2.95×10¹² km (you)"])
+        self.assertEqual([len(lines) for lines in (far, middle, tiny, huge, speck)], [7, 6, 7, 7, 8])
+        for lines in (far, middle, tiny, huge, speck):
+            self.assertEqual(lines[-1], holeview.SOURCE)
+            for text in lines:
+                self.assertEqual([c for c in text if c not in hud.CHARSET], [], text)
+                self.assertLessEqual(len(text), holeview.LINE_CHARS, text)
+                self.assertNotIn(" 0.0°", text)
+                self.assertNotIn(" 0.000 km", text)
+                self.assertNotIn("0.0 km", text)
+        self.assertEqual(holeview.fitted("ab", "cd", "; "), ["ab; cd"])
+        self.assertEqual(holeview.fitted("a" * 30, "b" * 13, " "), ["a" * 30 + " " + "b" * 13])
+        self.assertEqual(holeview.fitted("a" * 30, "b" * 14, " "), ["a" * 30, "b" * 14])
+
+    def test_angles_are_given_in_the_unit_that_shows_them(self):
+        self.assertEqual(holeview.angle_text(math.radians(81.0)), "81.0°")
+        self.assertEqual(holeview.angle_text(math.radians(1.5)), "1.5°")
+        self.assertEqual(holeview.angle_text(math.radians(0.5)), "30.0 arcmin")
+        self.assertEqual(holeview.angle_text(math.radians(0.005)), "18.0 arcsec")
+        self.assertEqual(holeview.angle_text(math.radians(1e-9 / 3600.0)), "1.00×10⁻⁹ arcsec")
+        self.assertEqual(holeview.ring_text(R, 16.0 * R), "40.5° across")
+        self.assertEqual(holeview.ring_text(R, 1e6 * R), "9.7 arcmin")
+
+    def test_inside_the_horizon_the_box_says_there_is_no_ring_instead_of_a_width(self):
+        for here in (0.3 * R, R):
+            lines = holeview.caption(R, here)["lines"]
+            self.assertIn(("text", "(no ring is seen from inside the horizon)"), lines)
+            self.assertEqual([payload for _, payload in lines if payload.startswith("Einstein ring")], [])
+            self.assertEqual(len(lines), 6)
+            self.assertEqual(lines[-1], ("source", holeview.SOURCE))
+        self.assertIn(("formula", "R = 2.953 km (horizon); D = 0.886 km (you)"), holeview.caption(R, 0.3 * R)["lines"])
+        outside = [payload for _, payload in holeview.caption(R, 1.0001 * R)["lines"]]
+        self.assertTrue(outside[3].startswith("Einstein ring: 2 sqrt(2R/D) = "))
 
     def test_every_word_on_screen_is_in_the_font_and_fits_the_default_window(self):
         info = holeview.caption(R, 16.0 * R)

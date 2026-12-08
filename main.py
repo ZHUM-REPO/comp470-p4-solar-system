@@ -612,6 +612,8 @@ class Explorer:
         self.scene.set_velocities(self.physics.local_velocities())
         self.scene.update_world()
         self.sync_focus()
+        if self.camera.keep_outside():
+            self.queue_events([f"{self.camera.body.name} grew past the camera, so the view moved back; scroll to zoom out"])
         self.watch_frame_time(dt)
 
     def watch_frame_time(self, dt):

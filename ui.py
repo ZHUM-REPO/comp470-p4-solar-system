@@ -49,6 +49,7 @@ ICON = (0.96, 0.97, 1.0, 1.0)
 TOOLTIP = (0.0, 0.0, 0.0, 0.88)
 FORMULA = (0.80, 0.92, 1.0, 1.0)
 LABEL_BOX = (0.0, 0.0, 0.0, 0.55)
+HOLE_ROTATION = "rotation period: none (modelled as not rotating)"
 
 ACTIONS = {
     "slower": (glfw.KEY_COMMA, 0, "Slower (, or -)"),
@@ -136,6 +137,8 @@ def sunspot_line(box):
 def panel_lines(box):
     lines = box.info_lines()
     name = box.names[box.selected]
+    if box.kinds[box.selected] == "black hole":
+        lines = [HOLE_ROTATION if line.startswith("rotation period:") else line for line in lines]
     extra = facts.panel_lines(name)
     if not extra or box.kinds[box.selected] != ("star" if name == "Sun" else "planet"):
         return lines, None
@@ -250,7 +253,6 @@ class ControlUI:
     def build(self, box, atlas, width, height):
         out = UIBuilder(atlas)
         buttons, panels = [], []
-        self.safely("black hole labels", self.world_labels, out, atlas, width, height)
         self.time_bar(out, box, atlas, width, buttons, panels)
         self.scenarios_menu(out, box, atlas, panels[-1], buttons, panels)
         self.fps_rect = self.fps_counter(out, box, atlas, width, height)
@@ -259,22 +261,29 @@ class ControlUI:
         if box.show_panel and not box.show_help:
             self.body_panel(out, box, atlas, width, height, buttons, panels)
         if self.formula is not None and not self.menu_open and not box.show_help:
-            self.safely("black hole formula box", self.formula_box, out, box, atlas, width, height, panels)
+            if not self.safely("black hole formula box", self.formula_box, out, box, atlas, width, height, panels):
+                self.formula_rect = None
         self.buttons, self.panels = buttons, panels
         for button in buttons:
             self.draw_button(out, atlas, button)
         self.tooltip(out, atlas, width, height)
-        return out.array()
+        under = UIBuilder(atlas)
+        if not self.safely("black hole labels", self.world_labels, under, box, atlas, width, height):
+            self.label_rects = []
+            under = UIBuilder(atlas)
+        under.rows.extend(out.rows)
+        return under.array()
 
     def safely(self, what, draw, *args):
         if what in self.broken:
-            return
+            return False
         try:
             draw(*args)
+            return True
         except Exception:
             self.broken.add(what)
-            self.formula_rect = None
             log.exception("the %s failed and is off from now on; the rest of the controls go on", what)
+            return False
 
     def time_bar(self, out, box, atlas, width, buttons, panels):
         time = box.time
@@ -426,8 +435,12 @@ class ControlUI:
                                   reason=reason))
             x += bw + GAP
 
-    def world_labels(self, out, atlas, width, height):
+    def world_labels(self, out, box, atlas, width, height):
+        self.label_rects = []
+        if box.show_help:
+            return
         placed = []
+        taken = list(self.panels) + [rect for rect in (self.fps_rect, status_box(box, atlas, width, height)) if rect]
         for x, y, text, colour, align in self.hole_labels:
             if not (-LABEL_REACH <= x <= width + LABEL_REACH and -LABEL_REACH <= y <= height + LABEL_REACH):
                 continue
@@ -441,7 +454,7 @@ class ControlUI:
             y0 = round(min(max(y - h / 2, MARGIN), max(height - MARGIN - h, MARGIN)))
             rect = (x0, y0, x0 + w, y0 + h)
             if any(rect[0] < other[2] and other[0] < rect[2] and rect[1] < other[3] and other[1] < rect[3]
-                   for other in placed):
+                   for other in placed + taken):
                 continue
             placed.append(rect)
             out.rect(*rect, LABEL_BOX)

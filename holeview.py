@@ -5,6 +5,7 @@ from collections import namedtuple
 import numpy as np
 
 import blackhole
+import hud
 
 log = logging.getLogger(__name__)
 
@@ -21,6 +22,7 @@ INSIDE_LABEL_ROOM_PX = 150.0
 OUTLINE = (0.62, 0.66, 0.78, 0.85)
 EINSTEIN = (0.45, 1.0, 0.55, 0.85)
 RING_LABEL = "Einstein ring"
+LINE_CHARS = 44
 TITLE = "Light bending"
 SOURCE = "Source: NASA Cosmic Times fact cards"
 FULL_SOURCE = blackhole.LENS_SOURCE
@@ -127,14 +129,36 @@ def marks(centre, r_s, cam, px_per_radian, ui_scale=1.0):
     return Marks(verts, cols, pen.ring_label())
 
 
+def angle_text(radians):
+    degrees = math.degrees(radians)
+    if degrees >= 1.0:
+        return f"{degrees:.1f}°"
+    if degrees * 60.0 >= 1.0:
+        return f"{degrees * 60.0:.1f} arcmin"
+    return f"{hud.sci(degrees * 3600.0, 3)} arcsec"
+
+
+def ring_text(r_s, here):
+    width = angle_text(2.0 * blackhole.einstein_angle(r_s, here))
+    return f"{width} across" if width.endswith("°") else width
+
+
+def fitted(first, second, joint):
+    whole = first + joint + second
+    return [whole] if len(whole) <= LINE_CHARS else [first, second]
+
+
 def caption(r_s, here):
-    across = math.degrees(2.0 * blackhole.einstein_angle(r_s, here))
     lines = [("formula", "bend angle = 4GM/(c² r) = 2R/r radians"),
              ("text", "r: how close the light passes the hole"),
-             ("text", "So a star right behind it becomes a ring:"),
-             ("formula", f"Einstein ring: 2 sqrt(2R/D) = {across:.1f}° across"),
-             ("formula", f"R = {r_s:,.3f} km (horizon); D = {here:,.1f} km (you)"),
-             ("source", SOURCE)]
+             ("text", "So a star right behind it becomes a ring:")]
+    if here > r_s:
+        lines.extend(("formula", part) for part in fitted("Einstein ring: 2 sqrt(2R/D)", f"= {ring_text(r_s, here)}", " "))
+    else:
+        lines.append(("text", "(no ring is seen from inside the horizon)"))
+    lines.extend(("formula", part) for part in fitted(f"R = {hud.sci(r_s, 4)} km (horizon)",
+                                                      f"D = {hud.sci(here, 3)} km (you)", "; "))
+    lines.append(("source", SOURCE))
     return {"title": TITLE, "lines": lines}
 
 
