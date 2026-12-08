@@ -22,7 +22,7 @@ Each member writes their own section as Markdown in `docs/memberN/REPORT_SECTION
 | Gravity arrows and info panel on a selected body | 4 | Member 3 |
 | Depth demo, two near values (`evidence/screenshots/`) | 5 | Member 4 |
 | Gamma off vs on (`evidence/screenshots/`) | 5 | Member 4 |
-| Black hole scenario: shadow, rings and the numbers panel (formulas and sources in `docs/report/BLACK_HOLE.md`) | 1 or 6 | ZZ |
+| Black hole scenario: one screenshot per formula step, each formula drawn by itself (formulas and sources in `docs/report/BLACK_HOLE.md`) | 1 or 6 | ZZ |
 
 Member 3's figures come from their test harness for now. Replace them with screenshots from the real program once everything is merged.
 

@@ -1,6 +1,8 @@
 import logging
 import math
 
+import numpy as np
+
 log = logging.getLogger(__name__)
 
 READ = "read 2026-12-07"
@@ -50,6 +52,16 @@ LENS_SOURCE = ("light passing a mass bends by a = 4m/r with m = GM/c^2 and r the
                "cosmictimes/educators/workshops/docs/InquiringIntoNatureUniverse/Newton_Einstein_FactCards.pdf, " + READ +
                "; a star far behind the hole, seen at angle theta from distance D (r = D theta), is drawn from "
                "beta = theta - a = theta - theta_E^2/theta with theta_E^2 = 4GM/(c^2 D) = 2R_S/D")
+EARTH_AVERAGE_K = 288.0
+EARTH_AVERAGE_SOURCE = ("Earth's 'Average temperature: 288 K (15 C)': NASA Earth Fact Sheet, "
+                        "https://nssdc.gsfc.nasa.gov/planetary/factsheet/earthfact.html, read 2026-12-06")
+SUN_SURFACE_K = 5772.0
+SUN_SURFACE_SOURCE = ("the Sun's 'Effective temperature (K) 5772': NASA Sun Fact Sheet, "
+                      "https://nssdc.gsfc.nasa.gov/planetary/factsheet/sunfact.html, read 2026-12-06")
+VIEWS = ("all", "horizon", "photon_sphere", "shadow", "clock", "shift", "isco", "tidal", "hawking", "bending")
+CLOCK_RATES = (0.5, 0.7, 0.8, 0.9)
+TIDAL_RADII = (2.0, 2.5, 3.0, 3.5, 4.0)
+WAVE_TICK_RADII = (1.5, 2.5, 4.0, 6.0)
 LIMB_BENDING_ARCSEC = 1.75
 LIMB_BENDING_SOURCE = ("starlight that grazes the Sun's edge is bent by 1.75 arcseconds: NASA Imagine the Universe, "
                        "Cosmic Times 1919 poster, "
@@ -105,6 +117,25 @@ def hawking_kelvin(r_s):
 
 def einstein_angle(r_s, distance_km):
     return math.sqrt(2.0 * r_s / distance_km)
+
+
+def radius_for_rate(r_s, rate):
+    return r_s / (1.0 - rate * rate)
+
+
+def wavelength_factor(r_s, distance_km):
+    return clock_rate(r_s, distance_km)
+
+
+def wave_cycles(r_s, start_km, end_km, wavelength_far_km):
+    def climb(r):
+        x = np.maximum(np.asarray(r, dtype=np.float64) / r_s, 1.0)
+        return np.sqrt(x * (x - 1.0)) + np.log(np.sqrt(x) + np.sqrt(x - 1.0))
+    return (climb(end_km) - climb(start_km)) * r_s / wavelength_far_km
+
+
+def view_number(view):
+    return VIEWS.index(view)
 
 
 def describe(r_s):

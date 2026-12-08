@@ -13,7 +13,9 @@ import numpy as np
 
 from engine_tests import support
 
+import blackhole
 import facts
+import holeview
 import hud
 import assets
 import main
@@ -43,6 +45,7 @@ KEY_LABELS = {
     glfw.KEY_A: "A",
     glfw.KEY_I: "I",
     glfw.KEY_H: "H",
+    glfw.KEY_B: "B",
     glfw.KEY_F: "F",
     glfw.KEY_G: "G",
     glfw.KEY_L: "L",
@@ -1289,7 +1292,8 @@ class ScenarioTests(ProgramCase):
             explorer.run_scenario("black_hole")
             sun = explorer.scene.get("Sun")
             self.assertIs(explorer.camera.body, sun)
-            self.assertAlmostEqual(explorer.camera.orbit.dist, render.SIZED_VIEW_RADII * sun.radius_eq)
+            self.assertAlmostEqual(explorer.camera.orbit.dist, render.HOLE_VIEW_RADII * sun.radius_eq)
+            self.assertGreater(render.HOLE_VIEW_RADII, max(blackhole.TIDAL_RADII + (blackhole.ISCO_RADII,)))
             self.assertIn(f"seen from {explorer.camera.orbit.dist:.0f} km", box.message)
             self.frames(2, explorer=explorer)
             self.assertIs(explorer.camera.body, explorer.scene.get("Sun"))
@@ -1304,14 +1308,20 @@ class ScenarioTests(ProgramCase):
             self.frames(1, explorer=explorer)
             lines = explorer.ui.hole_lines
             text = "\n".join(lines)
-            for expected in ("event horizon: 2.953 km", "photon sphere (blue ring): 4.430 km, 1.5 \u00d7 horizon",
-                             "shadow (white ring): 7.673 km from far, 2.598 \u00d7 horizon", "from here (11.8 km)",
-                             "the shadow is 68.5\u00b0 across", "your clock here: 0.8660 s per far-away second",
-                             "z = 0.1547 (wavelengths \u00d71.1547)", "blueshifted, wavelengths \u00d70.8660",
-                             "innermost stable orbit (orange ring): 8.860 km, 3 \u00d7 horizon",
-                             "stretch on a 2 m body here: 3.2\u00d710\u2078 m/s\u00b2",
-                             "Hawking temperature: 6.17\u00d710\u207b\u2078 K", "Einstein ring (green): 81.0\u00b0 across"):
+            for expected in ("event horizon   2.953 km", "photon sphere   4.430 km", "shadow (far)    7.673 km",
+                             "stable orbits   beyond 8.860 km", "Hawking temp.   6.17\u00d710\u207b\u2078 K",
+                             "from here, 35.4 km away:", "shadow          23.9\u00b0 across",
+                             "Einstein ring   46.8\u00b0 across", "clock rate      0.9574", "behind by       ",
+                             "redshift z      0.0445", "2 m stretch     1.2\u00d710\u2077 m/s\u00b2"):
                 self.assertIn(expected, text)
+            explorer.camera.look_from(4.0 * explorer.scene.get("Sun").radius_eq)
+            self.frames(1, explorer=explorer)
+            text = "\n".join(explorer.ui.hole_lines)
+            for expected in ("from here, 11.8 km away:", "shadow          68.5\u00b0 across",
+                             "Einstein ring   81.0\u00b0 across", "clock rate      0.8660", "redshift z      0.1547",
+                             "2 m stretch     3.2\u00d710\u2078 m/s\u00b2"):
+                self.assertIn(expected, text)
+            lines = explorer.ui.hole_lines
             panel, header = ui.panel_lines(box, lines)
             self.assertEqual(panel[header], "the black hole (no spin):")
             self.assertIsNone(ui.panel_lines(box, None)[1])
@@ -1346,7 +1356,19 @@ class ScenarioTests(ProgramCase):
             self.frames(5, dt=0.1, explorer=explorer)
             elapsed = box.time.t - start
             self.assertGreater(elapsed, 0.0)
-            self.assertAlmostEqual((explorer.hole_clock_lag - lag) / elapsed, 1.0 - math.sqrt(0.75), delta=1e-3)
+            rate = math.sqrt(1.0 - 1.0 / render.HOLE_VIEW_RADII)
+            self.assertAlmostEqual((explorer.hole_clock_lag - lag) / elapsed, 1.0 - rate, delta=1e-3)
+            explorer.hole_view = blackhole.VIEWS.index("clock")
+            self.frames(1, dt=0.0, explorer=explorer)
+            shown = [payload for kind, payload in explorer.ui.formula["lines"] if kind == "formula"]
+            far = next(line for line in shown if line.startswith("far-away clock"))
+            own = next(line for line in shown if line.startswith("your clock"))
+            self.assertEqual(far.split(None, 2)[2], box.time.date_text(seconds=True))
+            stamp = "%Y-%m-%d %H:%M:%S"
+            behind = (datetime.strptime(far.split(None, 2)[2][:19], stamp)
+                      - datetime.strptime(own.split(None, 2)[2], stamp)).total_seconds()
+            self.assertAlmostEqual(behind, explorer.hole_clock_lag, delta=1.0)
+            self.assertGreater(behind, 0.0)
             explorer.run_ui_action("original")
             self.frames(1, explorer=explorer)
             self.assertEqual(explorer.hole_clock_lag, 0.0)
@@ -1364,6 +1386,466 @@ class ScenarioTests(ProgramCase):
         self.assertEqual(list(hit), [True, False, False])
         hit, _ = main.crash_course(r, v, mu, 71492.0, 1e6, fresh)
         self.assertEqual(list(hit), [False, True, False])
+
+
+class FormulaViewTests(ProgramCase):
+    BIG = (1280, 720)
+
+    def hole(self):
+        explorer = main.Explorer(self.ctx)
+        self.frames(1, explorer=explorer)
+        explorer.run_scenario("black_hole")
+        self.frames(1, explorer=explorer)
+        return explorer
+
+    def button(self, explorer, name):
+        return next((button for button in explorer.ui.buttons if button.name == name), None)
+
+    def click(self, explorer, name):
+        x0, y0, x1, y1 = self.button(explorer, name).rect
+        xy = ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
+        explorer.on_button(glfw.MOUSE_BUTTON_LEFT, True, xy)
+        explorer.on_button(glfw.MOUSE_BUTTON_LEFT, False, xy)
+        self.frames(1, dt=0.0, explorer=explorer)
+
+    def bent(self, explorer):
+        camera = explorer.camera
+        return explorer.renderer.lens_for(explorer.scene, camera.origin(), camera.eye(), camera.view())
+
+    def test_next_formula_shows_each_formula_by_itself_and_comes_back_to_all_nine(self):
+        explorer = self.hole()
+        try:
+            hole = explorer.scene.get("Sun")
+            self.assertEqual((explorer.hole_view, explorer.ui.formula["view"], explorer.renderer.hole_view), (0, "all", "all"))
+            self.assertEqual(self.button(explorer, "formula_next").label.strip(), "Next formula")
+            self.assertEqual(self.button(explorer, "formula_prev").icon, "prev")
+            self.assertEqual(explorer.renderer.hole_labels, [])
+            seen = []
+            for view in blackhole.VIEWS[1:] + ("all",):
+                self.click(explorer, "formula_next")
+                info = explorer.ui.formula
+                seen.append(info["view"])
+                self.assertEqual((info["view"], info["title"], info["counter"], info["drawn"]),
+                                 (view, holeview.TITLES[view], holeview.counter(view), True))
+                self.assertEqual(explorer.renderer.hole_view, view)
+                self.assertEqual(explorer.ui.hole_lines[0], "the black hole (no spin):")
+                self.assertEqual(len(explorer.ui.hole_lines) == 13, view == "all", view)
+                self.assertNotIn("hole marks", explorer.renderer.extras_failed)
+                self.assertEqual(self.ctx.error, "GL_NO_ERROR")
+                labels = [text for _, _, text, _, _ in explorer.renderer.hole_labels]
+                self.assertEqual(len(labels) > 0, view != "all", view)
+                self.assertEqual(self.bent(explorer) is not None, view in ("all", "bending"), view)
+                self.assertIs(explorer.ui.hole_labels, explorer.renderer.hole_labels)
+            self.assertEqual(seen, list(blackhole.VIEWS[1:]) + ["all"])
+            self.click(explorer, "formula_prev")
+            self.assertEqual(explorer.ui.formula["view"], "bending")
+            self.click(explorer, "formula_prev")
+            self.assertEqual(explorer.ui.formula["view"], "hawking")
+            self.assertTrue(explorer.sandbox.message.startswith("the Sun is now a"))
+            self.assertAlmostEqual(explorer.camera.orbit.dist, render.HOLE_VIEW_RADII * hole.radius_eq)
+        finally:
+            explorer.sandbox.release()
+
+    def test_b_and_shift_b_step_the_formula_and_say_so_when_the_box_is_out_of_sight(self):
+        explorer = main.Explorer(self.ctx)
+        try:
+            self.frames(1, explorer=explorer)
+            box = explorer.sandbox
+            with self.assertLogs("main", level="INFO") as logs:
+                self.press(glfw.KEY_B, explorer=explorer)
+            self.assertTrue(any("no black hole in the scene" in line for line in logs.output))
+            self.assertEqual(explorer.hole_view, 0)
+            self.assertEqual(box.message, "the formula views need a black hole: Scenarios, The Sun becomes a black hole")
+            self.assertIn(ui.MENU_LABELS["black_hole"], box.message)
+            self.frames(1, explorer=explorer)
+            self.assertIsNone(explorer.ui.formula)
+            self.assertIsNone(explorer.ui.formula_rect)
+            self.assertIsNone(self.button(explorer, "formula_next"))
+            explorer.run_scenario("black_hole")
+            self.frames(1, explorer=explorer)
+            said = box.message
+            with self.assertLogs("main", level="INFO") as logs:
+                self.press(glfw.KEY_B, explorer=explorer)
+            self.assertIn("black hole formula view: Event horizon (1 of 9)", logs.output[-1])
+            self.assertEqual((blackhole.VIEWS[explorer.hole_view], box.message), ("horizon", said))
+            self.press(glfw.KEY_B, glfw.MOD_SHIFT, explorer=explorer)
+            self.press(glfw.KEY_B, glfw.MOD_SHIFT, explorer=explorer)
+            self.assertEqual((blackhole.VIEWS[explorer.hole_view], box.message), ("bending", said))
+            box.select(box.index_of["Earth"], "test")
+            explorer.sync_focus()
+            self.frames(1, explorer=explorer)
+            self.assertIsNone(explorer.ui.formula)
+            self.assertIsNone(self.button(explorer, "formula_next"))
+            self.press(glfw.KEY_B, explorer=explorer)
+            self.assertEqual(box.message, "black hole formulas: all 9, All nine together")
+            self.press(glfw.KEY_B, explorer=explorer)
+            self.assertEqual(box.message, "black hole formulas: 1 of 9, Event horizon")
+            self.frames(1, explorer=explorer)
+            self.assertEqual(explorer.renderer.hole_view, "horizon")
+            box.select(box.index_of["Sun"], "test")
+            explorer.sync_focus()
+            self.frames(1, explorer=explorer)
+            self.assertEqual(explorer.ui.formula["view"], "horizon")
+            explorer.ui.menu_open = True
+            self.frames(1, explorer=explorer)
+            self.assertIsNone(explorer.ui.formula_rect)
+            self.press(glfw.KEY_B, explorer=explorer)
+            self.assertEqual(box.message, "black hole formulas: 2 of 9, Photon sphere")
+        finally:
+            explorer.sandbox.release()
+
+    def test_the_view_goes_back_to_all_nine_with_a_new_black_hole_or_the_original(self):
+        explorer = self.hole()
+        try:
+            explorer.hole_view = blackhole.VIEWS.index("tidal")
+            explorer.run_ui_action("original")
+            self.assertEqual(explorer.hole_view, 0)
+            self.frames(1, explorer=explorer)
+            self.assertIsNone(explorer.ui.formula)
+            self.assertEqual(explorer.renderer.hole_labels, [])
+            explorer.hole_view = 4
+            explorer.run_scenario("black_hole")
+            self.assertEqual(explorer.hole_view, 0)
+            explorer.hole_view = 4
+            explorer.on_key(glfw.KEY_R, 0, False)
+            explorer.on_key(glfw.KEY_R, 0, False)
+            self.frames(1, explorer=explorer)
+            self.assertEqual(explorer.hole_view, 0)
+        finally:
+            explorer.sandbox.release()
+
+    def test_p_hides_the_drawings_and_the_box_says_how_to_bring_them_back(self):
+        explorer = self.hole()
+        try:
+            box = explorer.sandbox
+            self.click(explorer, "formula_next")
+            self.assertGreater(len(explorer.renderer.hole_labels), 0)
+            self.press(glfw.KEY_P, explorer=explorer)
+            self.assertEqual(box.message, "orbit rings and black hole drawings off")
+            self.frames(1, explorer=explorer)
+            self.assertEqual((explorer.renderer.hole_labels, explorer.ui.hole_labels, explorer.ui.label_rects), ([], [], []))
+            self.assertFalse(explorer.ui.formula["drawn"])
+            atlas = explorer.ui.hud.atlas
+            body, _ = explorer.ui.formula_rows(atlas, explorer.ui.formula, 400.0)
+            self.assertEqual(body[-1][0][0], "The drawings are off: press P to show them.")
+            self.press(glfw.KEY_P, explorer=explorer)
+            self.assertEqual(box.message, "orbit rings and black hole drawings on")
+            self.frames(1, explorer=explorer)
+            self.assertTrue(explorer.ui.formula["drawn"])
+            self.assertGreater(len(explorer.ui.label_rects), 0)
+            body, _ = explorer.ui.formula_rows(atlas, explorer.ui.formula, 400.0)
+            self.assertNotIn("The drawings are off", body[-1][0][0])
+        finally:
+            explorer.sandbox.release()
+
+    def test_a_failed_drawing_is_switched_off_and_logged_and_the_program_goes_on(self):
+        explorer = self.hole()
+        try:
+            with mock.patch.object(holeview, "marks", side_effect=RuntimeError("test")):
+                with self.assertLogs("render", level="ERROR") as logs:
+                    self.frames(1, explorer=explorer)
+            self.assertIn("the black hole's formula drawings failed", logs.output[0])
+            self.assertIn("hole marks", explorer.renderer.extras_failed)
+            self.click(explorer, "formula_next")
+            self.assertEqual((explorer.ui.formula["view"], explorer.renderer.hole_labels), ("horizon", []))
+        finally:
+            explorer.sandbox.release()
+
+    def test_a_failed_caption_is_left_out_and_logged_and_the_drawings_stay(self):
+        explorer = self.hole()
+        try:
+            with mock.patch.object(holeview, "caption", side_effect=ZeroDivisionError("test")):
+                with self.assertLogs("main", level="ERROR") as logs:
+                    self.frames(2, explorer=explorer)
+            self.assertEqual(len(logs.output), 1)
+            self.assertIn("the black hole's formula box failed; it is left out from now on", logs.output[0])
+            self.frames(1, explorer=explorer)
+            self.assertIsNone(explorer.ui.formula)
+            self.assertIsNotNone(explorer.ui.hole_lines)
+            self.press(glfw.KEY_B, explorer=explorer)
+            self.assertEqual(explorer.sandbox.message, "black hole formulas: 1 of 9, Event horizon")
+            self.frames(1, explorer=explorer)
+            self.assertEqual(len(explorer.renderer.hole_labels), 1)
+            explorer.run_ui_action("original")
+            self.assertEqual(explorer.hole_text_failed, set())
+        finally:
+            explorer.sandbox.release()
+
+    def test_labels_land_on_the_drawing_they_name(self):
+        explorer = self.hole()
+        try:
+            self.click(explorer, "formula_next")
+            width, height = support.SIZE
+            per_radian = 0.5 * height / math.tan(math.radians(render.FOV) / 2.0)
+            (x, y, text, colour, align), = explorer.renderer.hole_labels
+            self.assertEqual((text, align, tuple(colour)), ("event horizon   R = 2.953 km", "right", holeview.OUTLINE))
+            self.assertAlmostEqual(x, width / 2.0 - per_radian * math.tan(math.asin(1.0 / render.HOLE_VIEW_RADII)), delta=0.5)
+            self.assertAlmostEqual(y, height / 2.0, delta=0.5)
+            explorer.hole_view = blackhole.VIEWS.index("shadow")
+            self.frames(1, dt=0.0, explorer=explorer)
+            x, y = explorer.renderer.hole_labels[0][:2]
+            delta = blackhole.shadow_angle(1.0, render.HOLE_VIEW_RADII)
+            self.assertAlmostEqual(x, width / 2.0 - per_radian * math.tan(delta), delta=0.5)
+            self.assertAlmostEqual(y, height / 2.0, delta=0.5)
+        finally:
+            explorer.sandbox.release()
+
+    def test_each_formula_view_is_a_different_picture(self):
+        explorer = self.hole()
+        canvas = support.Canvas(self.ctx, self.BIG)
+        try:
+            explorer.sandbox.time.paused = True
+            shots, covered = {}, np.zeros((self.BIG[1], self.BIG[0]), dtype=bool)
+
+            def shoot(view):
+                explorer.hole_view = blackhole.VIEWS.index(view)
+                canvas.use()
+                explorer.update(0.0)
+                self.assertTrue(explorer.draw(self.BIG))
+                self.assertEqual(self.ctx.error, "GL_NO_ERROR")
+                rects = explorer.ui.panels + ([explorer.ui.fps_rect] if explorer.ui.fps_rect else [])
+                for x0, y0, x1, y1 in rects:
+                    covered[max(int(y0) - 2, 0):int(math.ceil(y1)) + 2, max(int(x0) - 2, 0):int(math.ceil(x1)) + 2] = True
+                return canvas.pixels()
+
+            for view in blackhole.VIEWS:
+                shots[view] = shoot(view)
+            again = shoot("horizon")
+            status = ui.status_box(explorer.sandbox, explorer.ui.hud.atlas, *self.BIG)
+            covered[int(status[1]) - 2:, :int(math.ceil(status[2])) + 2] = True
+            self.assertLess(covered.mean(), 0.6)
+
+            def differing(a, b):
+                return int(((np.abs(a - b).max(axis=2) > 24) & ~covered).sum())
+
+            self.assertEqual(differing(shots["horizon"], again), 0)
+            least = {}
+            for k, first in enumerate(blackhole.VIEWS):
+                for second in blackhole.VIEWS[k + 1:]:
+                    count = differing(shots[first], shots[second])
+                    least[(first, second)] = count
+                    self.assertGreater(count, 1000, f"{first} and {second} look alike")
+            log.info("formula views: the closest two pictures (%s) differ in %d pixels outside the panels",
+                     " and ".join(min(least, key=least.get)), min(least.values()))
+            inside = shots["horizon"][self.BIG[1] // 2 - 30:self.BIG[1] // 2 - 22, self.BIG[0] // 2 - 20:self.BIG[0] // 2 - 12]
+            self.assertEqual(int(inside.max()), 0)
+            self.assertNotIn("hole marks", explorer.renderer.extras_failed)
+        finally:
+            canvas.release()
+            self.canvas.use()
+            explorer.sandbox.release()
+
+
+class FormulaBoxTests(ProgramCase):
+    def setUp(self):
+        self.atlas = hud.GlyphAtlas(hud.FONT_PX)
+        self.r_s = blackhole.horizon_km(1.32712440018e11)
+        self.here = render.HOLE_VIEW_RADII * self.r_s
+
+    def controls(self, view):
+        controls = ui.ControlUI()
+        controls.hole_lines = holeview.panel_lines(view, self.r_s, self.here, "0 s")
+        controls.formula = holeview.caption(view, self.r_s, self.here, "2025-01-01 07:07:28 TDB", "2025-01-01 06:58:55")
+        return controls
+
+    def test_words_wrap_and_coloured_items_flow_onto_rows(self):
+        atlas = self.atlas
+        text = "Inside the orange ring no orbit is stable: any nudge sends a body in."
+        rows = ui.wrap(atlas, text, 300.0)
+        self.assertGreater(len(rows), 1)
+        self.assertEqual(" ".join(rows), text)
+        self.assertTrue(all(atlas.text_width(row) <= 300.0 for row in rows))
+        self.assertEqual(ui.wrap(atlas, text, 5000.0), [text])
+        self.assertEqual(ui.wrap(atlas, "", 300.0), [])
+        self.assertEqual(ui.wrap(atlas, "unbreakable", 10.0), ["unbreakable"])
+        items = [("white: shadow (3)", (1.0, 1.0, 1.0, 1.0)), ("blue: photon sphere (2)", (0.0, 0.0, 1.0, 1.0)),
+                 ("orange: last stable orbit (6)", (1.0, 0.5, 0.0, 1.0)), ("green: Einstein ring (9)", (0.0, 1.0, 0.0, 1.0))]
+        gap = ui.ITEM_GAP * atlas.text_width(" ")
+        rows = ui.flow(atlas, items, 398.0, gap)
+        self.assertEqual([[text.strip() for text, _ in row] for row in rows],
+                         [["white: shadow (3)", "blue: photon sphere (2)"], ["orange: last stable orbit (6)"],
+                          ["green: Einstein ring (9)"]])
+        self.assertEqual([colour for row in rows for _, colour in row], [colour for _, colour in items])
+        self.assertTrue(all(sum(atlas.text_width(text) for text, _ in row) <= 398.0 for row in rows))
+        self.assertEqual(len(ui.flow(atlas, items, 5000.0, gap)), 1)
+        self.assertEqual(ui.flow(atlas, [], 398.0, gap), [])
+
+    def test_the_box_sits_under_vsync_clear_of_the_panel_the_status_box_and_the_drawings(self):
+        box = self.explorer.sandbox
+        start = box.selected
+        try:
+            box.select(box.index_of["Sun"], "test")
+            for view in blackhole.VIEWS:
+                for width, height in ((1100, 750), (1600, 900), (1920, 1080), (640, 480)):
+                    controls = self.controls(view)
+                    controls.build(box, self.atlas, width, height)
+                    rect = controls.formula_rect
+                    where = f"{view} at {width}x{height}"
+                    self.assertIsNotNone(rect, where)
+                    self.assertIn(rect, controls.panels, where)
+                    buttons = {button.name: button for button in controls.buttons}
+                    self.assertEqual((rect[0], rect[1]), (ui.MARGIN, buttons["vsync"].rect[3] + ui.GAP), where)
+                    self.assertLessEqual(rect[2], controls.body_rect[0] - ui.GAP, where)
+                    status = ui.status_box(box, self.atlas, width, height)
+                    self.assertLessEqual(rect[3], status[1] - ui.GAP, where)
+                    for name in ("formula_prev", "formula_next"):
+                        x0, y0, x1, y1 = buttons[name].rect
+                        self.assertTrue(rect[0] < x0 < x1 < rect[2] and rect[1] < y0 < y1 < rect[3], where)
+                        self.assertIn(name, ui.ACTIONS)
+                    self.assertLess(buttons["formula_prev"].rect[2], buttons["formula_next"].rect[0], where)
+                    wide = min(max(ui.FORMULA_WIDTH_FRACTION * width, ui.FORMULA_MIN_W), ui.FORMULA_MAX_W)
+                    self.assertEqual(rect[2] - rect[0], round(wide), where)
+                    if (width, height) != (640, 480):
+                        radius_px = 0.5 * height / math.tan(math.radians(render.FOV) / 2.0) / render.HOLE_VIEW_RADII
+                        self.assertLess(rect[2], width / 2.0 - 1.75 * radius_px, where)
+                        self.assertEqual(controls._formula_cut[1], (), where)
+                        if view == "shadow":
+                            shadow_px = holeview.sphere_radius(view, self.r_s, self.here) / self.r_s * radius_px
+                            corner = math.hypot(width / 2.0 - rect[2], height / 2.0 - rect[3])
+                            self.assertGreater(corner, shadow_px + 2.0, where)
+        finally:
+            box.select(start, "test")
+
+    def test_a_small_window_leaves_out_the_scale_and_says_so_in_the_log(self):
+        box = self.explorer.sandbox
+        start = box.selected
+        try:
+            box.select(box.index_of["Sun"], "test")
+            controls = self.controls("hawking")
+            with self.assertLogs("ui", level="DEBUG") as logs:
+                controls.build(box, self.atlas, 640, 480)
+            self.assertTrue(any("formula box for Hawking temperature leaves out the temperature scale in a 640x480 window"
+                                in line for line in logs.output))
+            body, sources, scale, left_out = controls.formula_fit(self.atlas, controls.formula, 280.0, 60.0)
+            self.assertEqual((len(body), sources, scale), (2, [], None))
+            self.assertEqual(left_out[:2], ["the temperature scale", "the source line"])
+            self.assertIn("lines of text", left_out[2])
+            body, sources, scale, left_out = controls.formula_fit(self.atlas, controls.formula, 398.0, 2000.0)
+            self.assertEqual((len(sources), scale, left_out), (1, controls.formula["scale"], []))
+            with self.assertLogs("ui", level="DEBUG") as logs:
+                controls.build(box, self.atlas, 500, 180)
+            self.assertIsNone(controls.formula_rect)
+            self.assertTrue(any("no room for the black hole formula box in a 500x180 window" in line for line in logs.output))
+            self.assertNotIn("formula_next", [button.name for button in controls.buttons])
+        finally:
+            box.select(start, "test")
+
+    def test_the_box_gives_way_to_the_menu_and_the_help_list(self):
+        box = self.explorer.sandbox
+        start = box.selected
+        try:
+            box.select(box.index_of["Sun"], "test")
+            controls = self.controls("clock")
+            controls.build(box, self.atlas, 1100, 750)
+            self.assertIsNotNone(controls.formula_rect)
+            controls.menu_open = True
+            controls.build(box, self.atlas, 1100, 750)
+            self.assertIsNone(controls.formula_rect)
+            self.assertNotIn("formula_next", [button.name for button in controls.buttons])
+            controls.menu_open = False
+            box.show_help = True
+            controls.build(box, self.atlas, 1100, 750)
+            self.assertIsNone(controls.formula_rect)
+            box.show_help = False
+            controls.formula = None
+            controls.build(box, self.atlas, 1100, 750)
+            self.assertIsNone(controls.formula_rect)
+        finally:
+            box.show_help = False
+            box.select(start, "test")
+
+    def test_a_broken_formula_box_does_not_take_the_other_controls_with_it(self):
+        box = self.explorer.sandbox
+        start = box.selected
+        try:
+            box.select(box.index_of["Sun"], "test")
+            controls = self.controls("tidal")
+            controls.hole_labels = [(400.0, 300.0, "a label", (1.0, 1.0, 1.0, 1.0), "right")]
+            with mock.patch.object(controls, "formula_rows", side_effect=RuntimeError("test")):
+                with self.assertLogs("ui", level="ERROR") as logs:
+                    controls.build(box, self.atlas, 1100, 750)
+            self.assertIn("the black hole formula box failed and is off from now on", logs.output[0])
+            self.assertEqual(controls.broken, {"black hole formula box"})
+            self.assertIsNone(controls.formula_rect)
+            names = [button.name for button in controls.buttons]
+            for name in ("pause", "faster", "slower", "restart", "scenarios", "vsync"):
+                self.assertIn(name, names)
+            self.assertNotIn("formula_next", names)
+            self.assertEqual(len(controls.label_rects), 1)
+            with self.assertNoLogs("ui", level="ERROR"):
+                controls.build(box, self.atlas, 1100, 750)
+            self.assertIsNone(controls.formula_rect)
+            controls = self.controls("tidal")
+            controls.hole_labels = [("not a number", 300.0, "a label", (1.0, 1.0, 1.0, 1.0), "right")]
+            with self.assertLogs("ui", level="ERROR") as logs:
+                controls.build(box, self.atlas, 1100, 750)
+            self.assertIn("the black hole labels failed and is off from now on", logs.output[0])
+            self.assertIsNotNone(controls.formula_rect)
+            self.assertIn("formula_next", [button.name for button in controls.buttons])
+        finally:
+            box.select(start, "test")
+
+    def test_the_temperature_scale_puts_each_mark_at_its_power_of_ten(self):
+        controls = self.controls("hawking")
+        scale = controls.formula["scale"]
+        out = ui.UIBuilder(self.atlas)
+        texts = []
+        with mock.patch.object(out, "text", side_effect=lambda x, y, text, colour: texts.append((x, y, text, colour))):
+            controls.draw_scale(out, self.atlas, scale, 100.0, 50.0, 600.0)
+        placed = {text: x + self.atlas.text_width(text) / 2.0 for x, _, text, _ in texts if text in ("1", "2", "3")}
+        low, high = scale["decades"]
+        for k, (value, _, _) in enumerate(scale["marks"]):
+            self.assertAlmostEqual(placed[str(k + 1)], 100.0 + (math.log10(value) - low) / (high - low) * 600.0, places=6)
+        self.assertLess(placed["1"], placed["2"])
+        self.assertLess(placed["2"], placed["3"])
+        shown = [text for _, _, text, _ in texts]
+        for text in ("10\u207b\u2078 K", "10\u207b\u2074 K", "1 K", "10\u2074 K", "1  this black hole: 6.17\u00d710\u207b\u2078 K",
+                     "2  Earth, average: 288 K", "3  the Sun's surface: 5,772 K"):
+            self.assertIn(text, shown)
+        self.assertEqual(controls.scale_height(self.atlas, None), 0)
+        self.assertGreater(controls.scale_height(self.atlas, scale), 5 * self.atlas.line_height)
+        cold = dict(scale, marks=[(1.0e-12, "colder than the scale", (1.0, 1.0, 1.0, 1.0))])
+        texts.clear()
+        with mock.patch.object(out, "text", side_effect=lambda x, y, text, colour: texts.append((x, y, text, colour))):
+            controls.draw_scale(out, self.atlas, cold, 100.0, 50.0, 600.0)
+        self.assertAlmostEqual(texts[0][0] + self.atlas.text_width("1") / 2.0, 100.0)
+
+    def test_labels_keep_clear_of_each_other_and_of_the_window_edge(self):
+        controls = ui.ControlUI()
+        grey = (0.6, 0.7, 0.8, 0.9)
+        controls.hole_labels = [(400.0, 300.0, "event horizon", grey, "right"),
+                                (396.0, 304.0, "hidden by the first", grey, "right"),
+                                (400.0, 400.0, "rate 0.5", grey, "centre"),
+                                (30.0, 500.0, "no room on the left", grey, "right"),
+                                (600.0, 4.0, "kept inside", grey, "above"),
+                                (700.0, 200.0, "under it", grey, "below"),
+                                (700.0, 600.0, "to the right", grey, "left"),
+                                (5000.0, 300.0, "far off screen", grey, "left")]
+        out = ui.UIBuilder(self.atlas)
+        controls.world_labels(out, self.atlas, 1100, 750)
+        rects = controls.label_rects
+        self.assertEqual(len(rects), 6)
+        height = self.atlas.line_height + 2
+
+        def width(text):
+            return self.atlas.text_width(text) + 2 * ui.LABEL_PAD
+
+        self.assertEqual(rects[0], (round(400.0 - ui.LABEL_GAP - width("event horizon")), round(300.0 - height / 2.0),
+                                    round(400.0 - ui.LABEL_GAP - width("event horizon")) + width("event horizon"),
+                                    round(300.0 - height / 2.0) + height))
+        self.assertAlmostEqual(0.5 * (rects[1][0] + rects[1][2]), 400.0, delta=1.0)
+        self.assertAlmostEqual(0.5 * (rects[1][1] + rects[1][3]), 400.0, delta=1.0)
+        self.assertEqual(rects[2][0], round(30.0 + ui.LABEL_GAP))
+        self.assertEqual(rects[3][1], ui.MARGIN)
+        self.assertEqual(rects[4][1], round(200.0 + ui.LABEL_GAP))
+        self.assertEqual(rects[5][0], round(700.0 + ui.LABEL_GAP))
+        for k, first in enumerate(rects):
+            for second in rects[k + 1:]:
+                self.assertFalse(first[0] < second[2] and second[0] < first[2] and first[1] < second[3]
+                                 and second[1] < first[3])
+        controls.hole_labels = []
+        controls.world_labels(out, self.atlas, 1100, 750)
+        self.assertEqual(controls.label_rects, [])
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,6 +8,7 @@ import numpy as np
 
 import assets
 import blackhole
+import holeview
 from blackhole import C_KM_S, C_SOURCE, LENS_SOURCE, LIMB_BENDING_ARCSEC, LIMB_BENDING_SOURCE
 from assets import EARTH_CORE_RADIUS_KM, SHARP, SHARP_WIDTH, SHELL_BODY, shadow_bands, shape_path, sharp_path, texture_path
 from common import Orbit, perspective, scale, setu, translate
@@ -57,12 +58,8 @@ SHARP_PX = 300.0
 SHARP_KEEP = 2
 BLACK_HOLE_ICON = (0.62, 0.52, 0.95)
 BLACK_HOLE_SOURCE = blackhole.HORIZON_SOURCE
-HOLE_RING_SEGMENTS = 256
-PHOTON_SPHERE_COLOUR = (0.55, 0.78, 1.0, 0.9)
-SHADOW_EDGE_COLOUR = (1.0, 0.92, 0.72, 0.95)
-ISCO_COLOUR = (1.0, 0.62, 0.25, 0.9)
-EINSTEIN_RING_COLOUR = (0.45, 1.0, 0.55, 0.55)
 HOLE_VIEW_MIN_RADII = 1.6
+HOLE_VIEW_RADII = 12.0
 NO_SPOTS = np.zeros((MAX_SPOTS, 4))
 CME_COLOR = (0.62, 0.78, 1.0)
 CME_LAYERS = ((1.0, 1.0, 0.5), (0.985, 0.7, 0.4), (0.97, 0.4, 0.35))
@@ -232,8 +229,10 @@ class FocusCamera:
             return HOLE_VIEW_MIN_RADII * self.radius()
         return 1.2 * self.radius()
 
-    def focus(self, body, distance_radii=SIZED_VIEW_RADII):
+    def focus(self, body, distance_radii=None):
         self.body = body
+        if distance_radii is None:
+            distance_radii = HOLE_VIEW_RADII if body.kind == "black hole" else SIZED_VIEW_RADII
         if body.has_size:
             wanted = distance_radii * body.radius_eq
         else:
@@ -396,6 +395,8 @@ class Renderer:
         self.visible = np.zeros(0, dtype=bool)
         self.orbit_lines = None
         self.hole_marks = True
+        self.hole_view = blackhole.VIEWS[0]
+        self.hole_labels = []
         self.glow_px = 0.0
         self.extras_failed = set()
         self.gamma = True
@@ -531,7 +532,7 @@ class Renderer:
         self.draw_glow(scene, origin, eye, view, size, px_per_radian)
         self.draw_spheres(scene, camera, spheres, view, t)
         self.draw_orbit_lines(origin, eye, view)
-        self.draw_hole_marks(scene, origin, eye, view)
+        self.draw_hole_marks(scene, origin, eye, view, size)
         self.draw_cmes(scene, origin, view)
         self.draw_icons([bodies[i] for i in icons], rel[icons], distance[icons], view, aspect, camera.body)
         self.ctx.disable(moderngl.CULL_FACE | moderngl.BLEND | moderngl.PROGRAM_POINT_SIZE)
@@ -550,9 +551,10 @@ class Renderer:
         distance = float(np.linalg.norm(rel))
         if distance <= hole.radius_eq:
             return None
-        direction = np.asarray(view, dtype=float)[:3, :3] @ (rel / distance)
-        return (direction, blackhole.einstein_angle(hole.radius_eq, distance),
-                blackhole.shadow_angle(hole.radius_eq, distance))
+        bent = holeview.lens(self.hole_view, hole.radius_eq, distance)
+        if bent is None:
+            return None
+        return (np.asarray(view, dtype=float)[:3, :3] @ (rel / distance),) + bent
 
     def icon_allowed(self, count):
         mask = self.icon_mask
@@ -664,8 +666,7 @@ class Renderer:
         model = translate(rel) @ body.shape(t)
         if body.kind == "black hole":
             if distance:
-                delta = min(blackhole.shadow_angle(body.radius_eq, distance), 0.5 * math.pi - 1e-3)
-                model = model @ scale(distance * math.sin(delta) / body.radius_eq)
+                model = model @ scale(holeview.sphere_radius(self.hole_view, body.radius_eq, distance) / body.radius_eq)
             self.textured.set(star_fx=0, shadow_sphere=0, two_sided=0, alpha=1.0, ring_count=0)
             self.draw_mesh(self.sphere, model, use_tex=0, color=(0.0, 0.0, 0.0), unlit=1, emit=0.0, gain=1.0)
             return
@@ -890,34 +891,20 @@ class Renderer:
             self.ctx.disable(moderngl.BLEND | moderngl.DEPTH_TEST)
             self.textured.set(two_sided=0, alpha=1.0, edge_fade=0.0)
 
-    def hole_rings(self, hole):
-        rings = [(blackhole.photon_sphere_km(hole.radius_eq), PHOTON_SPHERE_COLOUR),
-                 (blackhole.isco_km(hole.radius_eq), ISCO_COLOUR)]
-        angle = np.linspace(0.0, 2.0 * math.pi, HOLE_RING_SEGMENTS + 1)
-        circle = np.stack([np.cos(angle), np.zeros_like(angle), np.sin(angle)], axis=1)
-        verts, cols = [], []
-        for radius, colour in rings:
-            points = hole.world + radius * circle
-            verts.append(np.repeat(points, 2, axis=0)[1:-1])
-            cols.append(np.tile(colour, (2 * HOLE_RING_SEGMENTS, 1)))
-        return verts, cols
+    def place_labels(self, labels, vp, cam, size):
+        width, height = size
+        placed = []
+        for label in labels:
+            clip = vp @ np.append(np.asarray(label.point, dtype=float) - cam, 1.0)
+            if clip[3] <= 0.0:
+                continue
+            x = (0.5 + 0.5 * clip[0] / clip[3]) * width
+            y = (0.5 - 0.5 * clip[1] / clip[3]) * height
+            placed.append((float(x), float(y + label.dy * self.ui_scale), label.text, label.colour, label.align))
+        return placed
 
-    def sky_circle(self, hole, origin, eye, angle_of, colour):
-        rel = np.asarray(hole.world - origin, dtype=float) - eye
-        distance = float(np.linalg.norm(rel))
-        if distance <= hole.radius_eq:
-            return np.zeros((0, 3)), np.zeros((0, 4))
-        ahead = rel / distance
-        side = np.cross(ahead, (0.0, 1.0, 0.0) if abs(ahead[1]) < 0.9 else (1.0, 0.0, 0.0))
-        side /= np.linalg.norm(side)
-        up = np.cross(side, ahead)
-        delta = min(angle_of(hole.radius_eq, distance), math.pi)
-        angle = np.linspace(0.0, 2.0 * math.pi, HOLE_RING_SEGMENTS + 1)[:, None]
-        rays = math.cos(delta) * ahead + math.sin(delta) * (np.cos(angle) * side + np.sin(angle) * up)
-        points = origin + eye + distance * rays
-        return np.repeat(points, 2, axis=0)[1:-1], np.tile(colour, (2 * HOLE_RING_SEGMENTS, 1))
-
-    def draw_hole_marks(self, scene, origin, eye, view):
+    def draw_hole_marks(self, scene, origin, eye, view, size):
+        self.hole_labels = []
         if not self.hole_marks or "hole marks" in self.extras_failed:
             return
         holes = [body for body in scene.bodies if body.kind == "black hole" and body.has_size]
@@ -926,22 +913,21 @@ class Renderer:
         try:
             rotation = np.array(view, dtype=float)
             rotation[:3, 3] = 0.0
-            verts, cols = [], []
+            vp = self.proj @ rotation
+            cam = np.asarray(origin, dtype=float) + eye
+            self.ctx.disable(moderngl.CULL_FACE)
             for hole in holes:
-                v, c = self.hole_rings(hole)
-                verts.extend(v)
-                cols.extend(c)
-                for angle_of, colour in ((blackhole.einstein_angle, EINSTEIN_RING_COLOUR),
-                                         (blackhole.shadow_angle, SHADOW_EDGE_COLOUR)):
-                    v, c = self.sky_circle(hole, origin, eye, angle_of, colour)
-                    verts.append(v)
-                    cols.append(c)
-            rel = (np.concatenate(verts) - origin) - eye
-            self.lines.draw(self.proj @ rotation, rel, np.concatenate(cols), "lines", depth_test=False)
+                marks = holeview.marks(self.hole_view, hole.world, hole.radius_eq, cam, self.px_per_radian,
+                                       self.ui_scale)
+                for (verts, cols), depth in ((marks.deep, True), (marks.flat, False)):
+                    if len(verts):
+                        self.lines.draw(vp, verts - cam, cols, "triangles", depth_test=depth)
+                self.hole_labels.extend(self.place_labels(marks.labels, vp, cam, size))
             self.ctx.disable(moderngl.DEPTH_TEST)
         except Exception:
             self.extras_failed.add("hole marks")
-            log.exception("the black hole's rings failed to draw; they are off from now on")
+            self.hole_labels = []
+            log.exception("the black hole's formula drawings failed; they are off from now on")
 
     def draw_orbit_lines(self, origin, eye, view):
         self.lines_drawn = 0

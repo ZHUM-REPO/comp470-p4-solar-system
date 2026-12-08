@@ -1,4 +1,5 @@
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -25,6 +26,17 @@ PANEL_BUTTON_H = 28
 TOOLTIP_GAP = 6
 TOOLTIP_PAD = 4
 FPS_PAD = 6
+FORMULA_MAX_W = 560
+FORMULA_MIN_W = 300
+FORMULA_WIDTH_FRACTION = 0.38
+ITEM_GAP = 3
+LABEL_PAD = 4
+LABEL_GAP = 8
+LABEL_REACH = 60
+SCALE_TOP = 4
+SCALE_MARK = 8
+SCALE_AXIS_H = 2
+SCALE_TICK_EVERY = 4
 RESTART_CONFIRM_S = 3.0
 START_TEXT = f"{bodies.START_EPOCH.day} {bodies.START_EPOCH:%b %Y}"
 
@@ -41,6 +53,10 @@ TITLE = (1.0, 1.0, 0.6, 1.0)
 PAUSED = (1.0, 0.78, 0.35, 1.0)
 ICON = (0.96, 0.97, 1.0, 1.0)
 TOOLTIP = (0.0, 0.0, 0.0, 0.88)
+FORMULA = (0.80, 0.92, 1.0, 1.0)
+LABEL_BOX = (0.0, 0.0, 0.0, 0.55)
+LABEL_BOX_SOLID = (0.0, 0.0, 0.0, 0.94)
+SCALE_AXIS = (0.55, 0.60, 0.75, 1.0)
 
 ACTIONS = {
     "slower": (glfw.KEY_COMMA, 0, "Slower (, or -)"),
@@ -53,6 +69,8 @@ ACTIONS = {
     "scenarios": (None, 0, "What-if scenarios and the way back to the original"),
     "original": (None, 0, f"Back to the original solar system on {START_TEXT}, right away"),
     "vsync": (None, 0, "Vsync on: the frame rate follows your screen. Off: it can go higher"),
+    "formula_prev": (glfw.KEY_B, glfw.MOD_SHIFT, "Previous black hole formula (Shift+B)"),
+    "formula_next": (glfw.KEY_B, 0, "Next black hole formula (B): one formula at a time"),
     "black_hole": (None, 0, "Same mass, event horizon radius 2GM/c\u00b2 (NASA): orbits stay, starlight bends"),
     "jupiter_star": (None, 0, "Jupiter gets the Sun's mass, size and light; its moons are swallowed"),
     "sun_vanishes": (None, 0, "The Sun's gravity and light switch off"),
@@ -159,6 +177,30 @@ def fit_lines(atlas, lines, fits, limit):
     return lines[:keep] + [more], hidden
 
 
+def wrap(atlas, text, limit):
+    rows, row = [], ""
+    for word in text.split():
+        longer = f"{row} {word}" if row else word
+        if row and atlas.text_width(longer) > limit:
+            rows.append(row)
+            row = word
+        else:
+            row = longer
+    return rows + [row] if row else rows
+
+
+def flow(atlas, items, limit, gap):
+    rows, row, used = [], [], 0.0
+    for text, colour in items:
+        w = atlas.text_width(text)
+        if row and used + gap + w > limit:
+            rows.append(row)
+            row, used = [], 0.0
+        row.append((text if not row else " " * ITEM_GAP + text, colour))
+        used += w + (gap if len(row) > 1 else 0.0)
+    return rows + [row] if row else rows
+
+
 def clip_text(atlas, text, limit):
     if atlas.text_width(text) <= limit:
         return text
@@ -196,6 +238,10 @@ def draw_icon(out, icon, cx, cy, colour):
     elif icon == "slower":
         out.tri((cx + 10, cy - 7), (cx + 10, cy + 7), (cx, cy), colour)
         out.tri((cx, cy - 7), (cx, cy + 7), (cx - 10, cy), colour)
+    elif icon == "next":
+        out.tri((cx - 4, cy - 6), (cx - 4, cy + 6), (cx + 5, cy), colour)
+    elif icon == "prev":
+        out.tri((cx + 4, cy - 6), (cx + 4, cy + 6), (cx - 5, cy), colour)
 
 
 class ControlUI:
@@ -206,6 +252,12 @@ class ControlUI:
         self.menu_open = False
         self.vsync = False
         self.hole_lines = None
+        self.hole_labels = []
+        self.label_rects = []
+        self.formula = None
+        self.column_bottom = None
+        self.body_rect = None
+        self.formula_rect = None
         self.fps = None
         self.fps_rect = None
         self.hover = None
@@ -215,6 +267,8 @@ class ControlUI:
         self.failed = False
         self._speed_slot = None
         self._panel_cut = None
+        self._formula_cut = None
+        self.broken = set()
         self.restart_armed = False
 
     def speed_slot(self, atlas):
@@ -226,16 +280,31 @@ class ControlUI:
     def build(self, box, atlas, width, height):
         out = UIBuilder(atlas)
         buttons, panels = [], []
+        self.safely("black hole labels", self.world_labels, out, atlas, width, height)
         self.time_bar(out, box, atlas, width, buttons, panels)
         self.scenarios_menu(out, box, atlas, panels[-1], buttons, panels)
         self.fps_rect = self.fps_counter(out, box, atlas, width, height)
+        self.body_rect = None
+        self.formula_rect = None
         if box.show_panel and not box.show_help:
             self.body_panel(out, box, atlas, width, height, buttons, panels)
+        if self.formula is not None and not self.menu_open and not box.show_help:
+            self.safely("black hole formula box", self.formula_box, out, box, atlas, width, height, buttons, panels)
         self.buttons, self.panels = buttons, panels
         for button in buttons:
             self.draw_button(out, atlas, button)
         self.tooltip(out, atlas, width, height)
         return out.array()
+
+    def safely(self, what, draw, *args):
+        if what in self.broken:
+            return
+        try:
+            draw(*args)
+        except Exception:
+            self.broken.add(what)
+            self.formula_rect = None
+            log.exception("the %s failed and is off from now on; the rest of the controls go on", what)
 
     def time_bar(self, out, box, atlas, width, buttons, panels):
         time = box.time
@@ -297,6 +366,7 @@ class ControlUI:
         button = Button("scenarios", (x0, y0, x0 + w, y0 + BUTTON_H), label=label, active=self.menu_open)
         buttons.append(button)
         panels.append(button.rect)
+        self.column_bottom = button.rect[3] + GAP + BUTTON_H
         if not self.menu_open:
             text = self.menu_label("vsync")
             top = button.rect[3] + GAP
@@ -364,6 +434,7 @@ class ControlUI:
         rect = (round(x0), y0, round(x1), round(y1))
         out.frame(rect, PANEL, BORDER)
         panels.append(rect)
+        self.body_rect = rect
         limit = w - 2 * PAD
         for k, line in enumerate(lines):
             colour = TITLE if k in (0, header) else TEXT_DIM if hidden and k == len(lines) - 1 else TEXT
@@ -384,6 +455,159 @@ class ControlUI:
             buttons.append(Button(name, (x, top, x + bw, top + PANEL_BUTTON_H), label=label, enabled=enabled,
                                   reason=reason))
             x += bw + GAP
+
+    def world_labels(self, out, atlas, width, height):
+        placed = []
+        for x, y, text, colour, align in self.hole_labels:
+            if not (-LABEL_REACH <= x <= width + LABEL_REACH and -LABEL_REACH <= y <= height + LABEL_REACH):
+                continue
+            w = atlas.text_width(text) + 2 * LABEL_PAD
+            h = atlas.line_height + 2
+            if align == "centre":
+                x0, y0 = x - w / 2, y - h / 2
+            elif align == "above":
+                x0, y0 = x - w / 2, y - LABEL_GAP - h
+            elif align == "below":
+                x0, y0 = x - w / 2, y + LABEL_GAP
+            elif align == "left" or x - LABEL_GAP - w < MARGIN:
+                x0, y0 = x + LABEL_GAP, y - h / 2
+            else:
+                x0, y0 = x - LABEL_GAP - w, y - h / 2
+            x0 = round(min(max(x0, MARGIN), max(width - MARGIN - w, MARGIN)))
+            y0 = round(min(max(y0, MARGIN), max(height - MARGIN - h, MARGIN)))
+            rect = (x0, y0, x0 + w, y0 + h)
+            if any(rect[0] < other[2] and other[0] < rect[2] and rect[1] < other[3] and other[1] < rect[3]
+                   for other in placed):
+                continue
+            placed.append(rect)
+            out.rect(*rect, LABEL_BOX_SOLID if align == "centre" else LABEL_BOX)
+            out.text(x0 + LABEL_PAD, y0 + 1, text, tuple(colour[:3]) + (1.0,))
+        self.label_rects = placed
+
+    def formula_rows(self, atlas, info, limit):
+        body, sources = [[(info["title"], TITLE)]], []
+        for kind, payload in info["lines"]:
+            if kind == "items":
+                body.extend(flow(atlas, payload, limit, ITEM_GAP * atlas.text_width(" ")))
+            elif kind == "source":
+                sources.extend([(piece, TEXT_DIM)] for piece in wrap(atlas, payload, limit))
+            elif kind == "formula" and atlas.text_width(payload) <= limit:
+                body.append([(payload, FORMULA)])
+            else:
+                colour = FORMULA if kind == "formula" else TEXT
+                body.extend([(piece, colour)] for piece in wrap(atlas, payload, limit))
+        if not info.get("drawn", True):
+            body.append([("The drawings are off: press P to show them.", PAUSED)])
+        return body, sources
+
+    def scale_height(self, atlas, scale):
+        if not scale:
+            return 0
+        return SCALE_TOP + atlas.line_height * (2 + len(scale["marks"])) + SCALE_MARK + SCALE_AXIS_H + 10
+
+    def draw_scale(self, out, atlas, scale, x0, y, w):
+        low, high = scale["decades"]
+        marks = scale["marks"]
+
+        def at(value):
+            return x0 + min(max((math.log10(value) - low) / (high - low), 0.0), 1.0) * w
+
+        y += SCALE_TOP
+        for k, (value, _, colour) in enumerate(marks):
+            digit = str(k + 1)
+            out.text(at(value) - atlas.text_width(digit) / 2, y, digit, colour)
+        y += atlas.line_height
+        for value, _, colour in marks:
+            x = at(value)
+            out.tri((x - 5, y), (x + 5, y), (x, y + SCALE_MARK), colour)
+        y += SCALE_MARK + 1
+        out.rect(x0, y, x0 + w, y + SCALE_AXIS_H, SCALE_AXIS)
+        for decade in range(low, high + 1):
+            x = round(x0 + (decade - low) / (high - low) * w)
+            tick = 6 if (decade - low) % SCALE_TICK_EVERY == 0 else 3
+            out.rect(x - 1, y, x + 1, y + SCALE_AXIS_H + tick, SCALE_AXIS)
+        y += SCALE_AXIS_H + 9
+        for decade in range(low, high + 1, SCALE_TICK_EVERY):
+            text = "1 K" if decade == 0 else f"10{str(decade).translate(hud.SUPERSCRIPT)} K"
+            x = x0 + (decade - low) / (high - low) * w - atlas.text_width(text) / 2
+            out.text(min(max(x, x0), x0 + w - atlas.text_width(text)), y, text, TEXT_DIM)
+        y += atlas.line_height
+        for k, (_, label, colour) in enumerate(marks):
+            out.text(x0, y, f"{k + 1}  {label}", colour)
+            y += atlas.line_height
+
+    def formula_fit(self, atlas, info, limit, room):
+        body, sources = self.formula_rows(atlas, info, limit)
+        scale = info.get("scale")
+        line = atlas.line_height
+        left_out = []
+        if (len(body) + len(sources)) * line + self.scale_height(atlas, scale) > room and scale:
+            scale = None
+            left_out.append("the temperature scale")
+        if (len(body) + len(sources)) * line > room and sources:
+            sources = []
+            left_out.append("the source line")
+        keep = max(int(room // line), 2)
+        if len(body) > keep:
+            left_out.append(f"{len(body) - keep} lines of text")
+            body = body[:keep]
+        return body, sources, scale, left_out
+
+    def formula_box(self, out, box, atlas, width, height, buttons, panels):
+        info = self.formula
+        x0 = MARGIN
+        y0 = (self.column_bottom if self.column_bottom is not None else MARGIN + BAR_H) + GAP
+        right = self.body_rect[0] - GAP if self.body_rect is not None else width - MARGIN
+        w = min(max(FORMULA_WIDTH_FRACTION * width, FORMULA_MIN_W), FORMULA_MAX_W, right - x0)
+        status = status_box(box, atlas, width, height)
+        floor = status[1] - GAP if status is not None else height - MARGIN
+        head = 2 * PAD + PANEL_BUTTON_H + GAP
+        room = floor - y0 - head
+        if w < FORMULA_MIN_W or room < 2 * atlas.line_height:
+            cut = (info["view"], "hidden", width, height)
+            if cut != self._formula_cut:
+                self._formula_cut = cut
+                log.debug("no room for the black hole formula box in a %dx%d window; B still changes the formula", width,
+                          height)
+            return
+        limit = w - 2 * PAD
+        body, sources, scale, left_out = self.formula_fit(atlas, info, limit, room)
+        cut = (info["view"], tuple(left_out), width, height)
+        if cut != self._formula_cut:
+            self._formula_cut = cut
+            if left_out:
+                log.debug("formula box for %s leaves out %s in a %dx%d window", info["title"], ", ".join(left_out), width,
+                          height)
+        h = head + (len(body) + len(sources)) * atlas.line_height + self.scale_height(atlas, scale)
+        rect = (x0, round(y0), round(x0 + w), round(y0 + h))
+        out.frame(rect, PANEL, BORDER)
+        panels.append(rect)
+        self.formula_rect = rect
+        x, top = x0 + PAD, y0 + PAD
+        buttons.append(Button("formula_prev", (x, top, x + BUTTON_W, top + PANEL_BUTTON_H), icon="prev"))
+        x += BUTTON_W + GAP
+        label = "Next formula   "
+        next_w = atlas.text_width(label) + 2 * PAD
+        buttons.append(Button("formula_next", (x, top, x + next_w, top + PANEL_BUTTON_H), label=label))
+        counter = "all 9 formulas" if info["view"] == "all" else f"formula {info['counter']}"
+        if x + next_w + GAP + atlas.text_width(counter) <= x0 + w - PAD:
+            out.text(x0 + w - PAD - atlas.text_width(counter), top + (PANEL_BUTTON_H - atlas.line_height) / 2 + 1, counter,
+                     TEXT_DIM)
+        y = top + PANEL_BUTTON_H + GAP
+
+        def write(rows, y):
+            for row in rows:
+                pen = x0 + PAD
+                for text, colour in row:
+                    pen = out.text(pen, y, clip_text(atlas, text, limit), colour)
+                y += atlas.line_height
+            return y
+
+        y = write(body, y)
+        if scale:
+            self.draw_scale(out, atlas, scale, x0 + PAD, y, limit)
+            y += self.scale_height(atlas, scale)
+        write(sources, y)
 
     def draw_button(self, out, atlas, button):
         hovered = button.contains(self.hover)
@@ -407,6 +631,8 @@ class ControlUI:
             out.text(cx - atlas.text_width(button.label) / 2, cy - atlas.line_height / 2 + 1, button.label, colour)
         if button.name == "scenarios":
             draw_icon(out, "menu_up" if self.menu_open else "menu_down", x1 - PAD - 8, cy, colour)
+        elif button.name == "formula_next":
+            draw_icon(out, "next", x1 - PAD - 6, cy, colour)
 
     def tooltip(self, out, atlas, width, height):
         button = self.button_at(self.hover)
