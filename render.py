@@ -420,8 +420,21 @@ class FocusCamera:
 
     def view(self):
         if self.free:
-            return look_at(self.free_eye, self.free_eye - direction(self.look_yaw, self.look_pitch))
-        return self.orbit.view()
+            key = (True, float(self.free_eye[0]), float(self.free_eye[1]), float(self.free_eye[2]), self.look_yaw,
+                   self.look_pitch)
+        else:
+            target = self.orbit.target
+            key = (False, self.orbit.dist, self.orbit.yaw, self.orbit.pitch, float(target[0]), float(target[1]),
+                   float(target[2]))
+        cached = getattr(self, "_view", None)
+        if cached is None or cached[0] != key:
+            if self.free:
+                matrix = look_at(self.free_eye, self.free_eye - direction(self.look_yaw, self.look_pitch))
+            else:
+                matrix = self.orbit.view()
+            cached = (key, matrix)
+            self._view = cached
+        return cached[1].copy()
 
     def world_view(self):
         view = np.array(self.view(), dtype=np.float64)
@@ -528,6 +541,7 @@ class Renderer:
         self.icon_vbo = None
         self.icon_vao = None
         self.icon_capacity = 0
+        self._statics = (None, None)
         self.ui_scale = 1.0
         self.icon_mask = None
         self.visible = np.zeros(0, dtype=bool)
@@ -652,13 +666,14 @@ class Renderer:
             self.visible = np.zeros(0, dtype=bool)
             self.proj = perspective(FOV, aspect, self.near, self.far)
             return
-        rel = np.array([body.world for body in bodies]) - origin
-        radii = np.array([body.radius_eq if body.has_size else 0.0 for body in bodies])
+        statics = self.statics(scene)
+        rel = scene.positions() - origin
+        radii = statics["radius"]
         has_size = radii > 0.0
         distance = np.linalg.norm(rel - eye, axis=1)
         inside = has_size & (distance <= radii)
         apparent = radii / np.maximum(distance, 1e-300) * px_per_radian
-        icon_radius = np.array([0.5 * ICON_PX.get(body.kind, ICON_PX["moon"]) for body in bodies]) * self.ui_scale
+        icon_radius = 0.5 * statics["icon_px"] * self.ui_scale
         is_sphere = has_size & ~inside & (apparent >= icon_radius)
         hidden = self.hidden_behind(rel, distance, is_sphere, radii, eye)
         is_icon = ~inside & ~is_sphere & ~hidden & self.icon_allowed(len(bodies))
@@ -671,7 +686,7 @@ class Renderer:
         self.draw_orbit_lines(origin, eye, view)
         self.draw_hole_marks(scene, origin, eye, view, size)
         self.draw_cmes(scene, origin, view)
-        self.draw_icons([bodies[i] for i in icons], rel[icons], distance[icons], view, aspect, camera.body)
+        self.draw_icons(scene, icons, rel[icons], distance[icons], view, aspect, camera.body)
         self.ctx.disable(moderngl.CULL_FACE | moderngl.BLEND | moderngl.PROGRAM_POINT_SIZE)
         self.spheres_drawn, self.icons_drawn = len(spheres), len(icons)
         self.frames += 1
@@ -680,8 +695,27 @@ class Renderer:
                       self.frames, len(spheres), len(icons), self.lines_drawn // 2, self.glow_px, self.near,
                       self.far)
 
+    def statics(self, scene):
+        key, arrays = self._statics
+        if key != scene.version:
+            bodies = scene.bodies
+            kinds = [body.kind for body in bodies]
+            arrays = {
+                "radius": np.array([body.radius_eq if body.has_size else 0.0 for body in bodies], dtype=float),
+                "icon_px": np.array([ICON_PX.get(kind, ICON_PX["moon"]) for kind in kinds], dtype=float),
+                "rank": np.array([ICON_ORDER.index(kind) if kind in ICON_ORDER else 0 for kind in kinds], dtype=int),
+                "fill": np.array([body.dot_color for body in bodies], dtype=float).reshape(-1, 3),
+                "vanished": np.array([kind == "vanished" for kind in kinds], dtype=bool),
+                "holes": [body for body in bodies if body.kind == "black hole" and body.has_size],
+                "index": {body.name: k for k, body in enumerate(bodies)},
+            }
+            self._statics = (scene.version, arrays)
+            log.debug("per-body drawing arrays rebuilt for %d bodies (scene version %d)", len(bodies), scene.version)
+        return arrays
+
     def lens_for(self, scene, origin, eye, view):
-        hole = next((body for body in scene.bodies if body.kind == "black hole" and body.has_size), None)
+        holes = self.statics(scene)["holes"]
+        hole = holes[0] if holes else None
         if hole is None:
             return None
         rel = np.asarray(hole.world - origin, dtype=float) - eye
@@ -904,28 +938,33 @@ class Renderer:
         log.info("%s: shape model %s loaded, %d triangles, scaled to a %.6g km equivalent radius", body.name,
                  path.name, len(faces), body.radius_eq)
 
-    def draw_icons(self, bodies, rel, distance, view, aspect, focus):
-        keep = [k for k, body in enumerate(bodies) if body.kind != "vanished"]
-        if len(keep) != len(bodies):
-            bodies, rel, distance = [bodies[k] for k in keep], rel[keep], distance[keep]
-        if len(bodies) == 0:
+    def draw_icons(self, scene, idx, rel, distance, view, aspect, focus):
+        statics = self.statics(scene)
+        idx = np.asarray(idx, dtype=int)
+        keep = ~statics["vanished"][idx]
+        if not keep.all():
+            idx, rel, distance = idx[keep], rel[keep], distance[keep]
+        if len(idx) == 0:
             return
         mvp = perspective(FOV, aspect, max(0.5 * float(distance.min()), 1e-6), 2.0 * float(distance.max())) @ view
-        rank = np.array([ICON_ORDER.index(body.kind) if body.kind in ICON_ORDER else 0 for body in bodies])
-        selected = np.array([body is focus for body in bodies])
+        rank = statics["rank"][idx]
+        focus_index = statics["index"].get(focus.name) if focus is not None else None
+        if focus_index is not None and scene.bodies[focus_index] is not focus:
+            focus_index = None
+        selected = idx == focus_index if focus_index is not None else np.zeros(len(idx), dtype=bool)
         order = np.lexsort((selected, rank))
-        fill = np.array([body.dot_color for body in bodies], dtype=float)
+        fill = statics["fill"][idx]
         rim = (1.0 - ICON_RIM_MIX) * fill + ICON_RIM_MIX * np.asarray(ICON_RIM_COLOR)
         rim[selected] = SELECTED_RIM_COLOR
-        size = np.array([ICON_PX.get(body.kind, ICON_PX["moon"]) for body in bodies]) * self.ui_scale
+        size = statics["icon_px"][idx] * self.ui_scale
         rows = np.hstack([rel, fill, rim, size[:, None]])[order].astype("f4")
-        self.ensure_icon_capacity(len(bodies))
+        self.ensure_icon_capacity(len(idx))
         self.icon_vbo.write(rows.tobytes())
         setu(self.icon_prog, u_mvp=mvp, u_rim_px=ICON_RIM_PX * self.ui_scale)
         self.ctx.disable(moderngl.DEPTH_TEST)
         self.ctx.enable(moderngl.BLEND | moderngl.PROGRAM_POINT_SIZE)
         self.ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
-        self.icon_vao.render(moderngl.POINTS, vertices=len(bodies))
+        self.icon_vao.render(moderngl.POINTS, vertices=len(idx))
         self.ctx.disable(moderngl.BLEND | moderngl.PROGRAM_POINT_SIZE)
 
     def ensure_icon_capacity(self, count):
@@ -1042,7 +1081,7 @@ class Renderer:
         self.hole_labels = []
         if not self.hole_marks or "hole marks" in self.extras_failed:
             return
-        holes = [body for body in scene.bodies if body.kind == "black hole" and body.has_size]
+        holes = self.statics(scene)["holes"]
         if not holes:
             return
         try:
@@ -1066,16 +1105,16 @@ class Renderer:
         self.lines_drawn = 0
         if self.orbit_lines is None or "orbits" in self.extras_failed:
             return
-        verts, cols = self.orbit_lines
-        if len(verts) == 0:
+        points, cols, pairs = self.orbit_lines
+        if len(pairs) == 0:
             return
         try:
             rotation = np.array(view, dtype=float)
             rotation[:3, 3] = 0.0
-            rel = (np.asarray(verts, dtype=float) - origin) - eye
-            self.lines.draw(self.proj @ rotation, rel, cols, "lines", depth_test=True)
+            rel = (np.asarray(points, dtype=float) - origin) - eye
+            self.lines.draw(self.proj @ rotation, rel, cols, "lines", depth_test=True, index=pairs)
             self.ctx.disable(moderngl.DEPTH_TEST)
-            self.lines_drawn = len(verts)
+            self.lines_drawn = len(pairs)
         except Exception:
             self.extras_failed.add("orbits")
             log.exception("orbit rings failed to draw; they are off from now on")

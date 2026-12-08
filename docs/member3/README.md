@@ -6,6 +6,8 @@ This folder documents Member 3's part of the work split: time controls, selectio
 
 **Changed by ZZ on 6 December 2026:** the time speeds (1-2-5 steps per unit, real-time default), where the info panel and date are drawn (ZZ's time bar and body panel in `ui.py`), labels and clicks, which now reach only bodies that are drawn, with no overlapping labels, the gravity arrows, which are now small and dim and show only when you zoom in, and the labels, which now share one colour and are partly see-through. Details are at the end of `CONTROLS.md`.
 
+**Changed by ZZ on 8 December 2026:** gravity arrows moved from A to V (W A S D now fly the camera), and trails, the line renderer, text and the sandbox's per-frame work were made faster without changing what is drawn. Details are at the end of `CONTROLS.md`.
+
 ## Files
 
 | File | What it does |

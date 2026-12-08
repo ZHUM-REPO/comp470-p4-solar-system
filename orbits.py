@@ -3,6 +3,8 @@ import math
 
 import numpy as np
 
+from trails import chain_pairs
+
 log = logging.getLogger(__name__)
 
 SAMPLES = 256
@@ -19,10 +21,30 @@ SMALL_MOON_ALPHA = 0.18
 SELECTED_ALPHA = 0.95
 
 
+FULL_TURN_STEPS = {}
+
+
 def anomaly_steps(span, samples):
     reach = min(2.0 * span / samples, 0.5 * span)
     near = np.geomspace(NEAR_MIN_RAD, reach, NEAR_STEPS)
     return np.unique(np.concatenate([np.linspace(0.0, span, samples + 1), near, span - near]))
+
+
+def full_turn_steps(samples):
+    steps = FULL_TURN_STEPS.get(samples)
+    if steps is None:
+        steps = anomaly_steps(2.0 * np.pi, samples)
+        steps.setflags(write=False)
+        FULL_TURN_STEPS[samples] = steps
+    return steps
+
+
+def cross_rows(a, b):
+    out = np.empty(np.broadcast_shapes(a.shape, b.shape))
+    out[..., 0] = a[..., 1] * b[..., 2] - a[..., 2] * b[..., 1]
+    out[..., 1] = a[..., 2] * b[..., 0] - a[..., 0] * b[..., 2]
+    out[..., 2] = a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+    return out
 
 
 def bound_rings(r, v, mu, samples=SAMPLES):
@@ -32,7 +54,7 @@ def bound_rings(r, v, mu, samples=SAMPLES):
     rn = np.linalg.norm(r, axis=1)
     v2 = np.einsum("ij,ij->i", v, v)
     rv = np.einsum("ij,ij->i", r, v)
-    h = np.cross(r, v)
+    h = cross_rows(r, v)
     hn = np.linalg.norm(h, axis=1)
     e_vec = ((v2 - mu / rn)[:, None] * r - rv[:, None] * v) / mu[:, None]
     e = np.linalg.norm(e_vec, axis=1)
@@ -41,11 +63,11 @@ def bound_rings(r, v, mu, samples=SAMPLES):
     round_ = e < CIRCULAR_E
     safe_e = np.where(round_, 1.0, e)
     p = np.where(round_[:, None], r / rn[:, None], e_vec / safe_e[:, None])
-    q = np.cross(w, p)
+    q = cross_rows(w, p)
     cos_e0 = (1.0 - rn / a) / safe_e
     sin_e0 = rv / (safe_e * np.sqrt(mu * a))
     e0 = np.where(round_, 0.0, np.arctan2(sin_e0, cos_e0))
-    steps = anomaly_steps(2.0 * np.pi, samples)
+    steps = full_turn_steps(samples)
     anomaly = e0[:, None] + steps[None, :]
     x = a[:, None] * (np.cos(anomaly) - e[:, None])
     y = (a * np.sqrt(np.maximum(1.0 - e * e, 0.0)))[:, None] * np.sin(anomaly)
@@ -83,15 +105,13 @@ def escape_path(r, v, mu, samples=SAMPLES, reach=ESCAPE_REACH):
     return points, steps / steps[-1]
 
 
-def segments(points, fraction, colour, alpha):
-    points = np.asarray(points, dtype=float).reshape(-1, points.shape[-2], 3)
-    fraction = np.asarray(fraction, dtype=float).reshape(-1, fraction.shape[-1])
-    verts = np.stack([points[:, :-1], points[:, 1:]], axis=2).reshape(-1, 3)
-    ends = np.stack([fraction[:, :-1], fraction[:, 1:]], axis=2).reshape(len(points), -1)
-    shade = np.asarray(alpha, dtype=float).reshape(-1, 1) * (1.0 - FADE * np.clip(ends, 0.0, 1.0))
-    rgb = np.broadcast_to(np.asarray(colour, dtype=float).reshape(-1, 1, 3), (len(points), ends.shape[1], 3))
-    cols = np.concatenate([rgb, shade[..., None]], axis=2).reshape(-1, 4)
-    return verts, cols.astype(np.float32)
+def shaded(fraction, colour, alpha):
+    fraction = np.asarray(fraction, dtype=float)
+    fraction = fraction.reshape(-1, fraction.shape[-1])
+    cols = np.empty(fraction.shape + (4,), dtype=np.float32)
+    cols[..., :3] = np.asarray(colour, dtype=float).reshape(-1, 1, 3)
+    cols[..., 3] = np.asarray(alpha, dtype=float).reshape(-1, 1) * (1.0 - FADE * np.clip(fraction, 0.0, 1.0))
+    return cols.reshape(-1, 4)
 
 
 class OrbitRings:
@@ -134,22 +154,23 @@ class OrbitRings:
         r, v = local[idx], velocity[idx]
         rn = np.linalg.norm(r, axis=1)
         v2 = np.einsum("ij,ij->i", v, v)
-        hn = np.linalg.norm(np.cross(r, v), axis=1)
+        hn = np.linalg.norm(cross_rows(r, v), axis=1)
         usable = np.isfinite(mu) & (mu > 0.0) & (rn > 0.0) & (hn > 0.0) & np.all(np.isfinite(r), axis=1) & \
             np.all(np.isfinite(v), axis=1)
         energy = np.where(usable, 0.5 * v2 - mu / np.where(rn > 0.0, rn, 1.0), np.inf)
         bound = usable & (energy < 0.0)
-        verts, cols = [], []
+        points, cols, lengths = [], [], []
         for group, count in ((bound & ~small[idx], SAMPLES), (bound & small[idx], SMALL_SAMPLES)):
             if not group.any():
                 continue
-            points, fraction = bound_rings(r[group], v[group], mu[group], count)
-            ok = np.all(np.isfinite(points), axis=(1, 2))
+            ring, fraction = bound_rings(r[group], v[group], mu[group], count)
+            ok = np.all(np.isfinite(ring), axis=(1, 2))
             members = idx[group][ok]
             colour, alpha = self.styles(members, kinds, small, selected, colours)
-            seg, col = segments(points[ok] + world[parent[members]][:, None, :], fraction[ok], colour, alpha)
-            verts.append(seg)
-            cols.append(col)
+            ring = ring[ok] + world[parent[members]][:, None, :]
+            points.append(ring.reshape(-1, 3))
+            cols.append(shaded(fraction[ok], colour, alpha))
+            lengths.extend([ring.shape[1]] * len(members))
         escaping = set()
         for k in np.flatnonzero(usable & ~bound):
             i = int(idx[k])
@@ -158,13 +179,13 @@ class OrbitRings:
             if path is None:
                 continue
             colour, alpha = self.styles([i], kinds, small, selected, colours)
-            seg, col = segments(path[0][None] + world[parent[i]], path[1][None], colour, alpha)
-            verts.append(seg)
-            cols.append(col)
+            points.append(path[0] + world[parent[i]])
+            cols.append(shaded(path[1], colour, alpha))
+            lengths.append(len(path[0]))
         self.note(len(idx), int(bound.sum()), escaping, int((~usable).sum()), names)
-        if not verts:
-            return np.zeros((0, 3)), np.zeros((0, 4), dtype=np.float32)
-        return np.vstack(verts), np.vstack(cols)
+        if not points:
+            return np.zeros((0, 3)), np.zeros((0, 4), dtype=np.float32), np.zeros(0, dtype=np.uint32)
+        return np.concatenate(points), np.concatenate(cols), chain_pairs(np.array(lengths, dtype=np.int64))
 
     def note(self, asked, bound, escaping, unusable, names):
         summary = (asked, bound, len(escaping), unusable)

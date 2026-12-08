@@ -166,6 +166,7 @@ class Sunspots:
         self.sun_radius_km = float(sun_radius_km)
         self.groups = {}
         self.last = None
+        self.cached = None
         cycle_years()
         log.info("sunspots: monthly sunspot numbers %s to %s (NOAA SWPC, observed to %s, then predicted), cycle %g "
                  "years from %s (NASA), up to %d groups", KEYS[0], KEYS[-1], max(OBSERVED_SSN), CYCLE_YEARS,
@@ -195,6 +196,8 @@ class Sunspots:
         return found[:MAX_GROUPS]
 
     def spots(self, when):
+        if self.cached is not None and self.cached[0] == when:
+            return list(self.cached[1])
         band = band_latitude(when)
         out = []
         found = self.active(when)
@@ -211,7 +214,8 @@ class Sunspots:
             self.last = state
             log.debug("sunspots %s: sunspot number %.1f (%s), %d groups at about %.1f degrees latitude", month_key(when),
                       sunspot_number(when), from_data(when), len(found), band)
-        return out
+        self.cached = (when, out)
+        return list(out)
 
 
 def describe():

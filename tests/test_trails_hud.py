@@ -112,6 +112,21 @@ class TrailTests(unittest.TestCase):
         np.testing.assert_allclose(v, np.vstack([va, vb]))
         np.testing.assert_allclose(c, np.vstack([ca, cb]))
 
+    def test_shared_points_give_the_same_lines_as_segment_pairs(self):
+        lists = [np.array([[1.0, 0, 0], [0, 0, 1.0]]), np.zeros((0, 3)), np.array([[0, 2.0, 0], [2.0, 0, 0], [0, 0, 2.0]])]
+        offsets = np.array([[5.0, 0, 0], [0, 3.0, 0], [0, 0, 0]])
+        current = np.array([[-1.0, 0, 0], [0, 1.0, 0], [0, 0, -2.0]])
+        colours = np.array([[1, 0, 0], [0, 0, 1], [0, 1, 0]], dtype=np.float32)
+        cam = np.array([1.0, 1.0, 1.0])
+        v, c = trails.batch_segments([(lists[k], offsets[k], current[k], colours[k]) for k in range(3)], cam)
+        points, cols, pairs = trails.trail_points(lists, offsets - cam, current, colours)
+        self.assertEqual(len(points), (2 + 1) + (0 + 1) + (3 + 1))
+        self.assertEqual(pairs.dtype, np.uint32)
+        np.testing.assert_array_equal(points[pairs], v)
+        np.testing.assert_array_equal(cols[pairs], c)
+        self.assertIs(trails.chain_pairs([3, 1, 4]), trails.chain_pairs(np.array([3, 1, 4])))
+        self.assertEqual(len(trails.trail_points([], np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 3)))[2]), 0)
+
     def test_ring_buffer_keeps_order(self):
         t = trails.Trail("S", 4)
         for k in range(10):
@@ -171,6 +186,18 @@ class AtlasTests(unittest.TestCase):
             self.assertEqual((float(box[:, 0].max()), float(box[:, 1].max())), (x1, y1))
         self.assertEqual(hud.block_rect(atlas, lines, "bl", 1100, 750)[3], 750 - hud.MARGIN)
 
+    def test_text_quad_caches_stay_small_and_give_the_same_quads(self):
+        atlas = hud.GlyphAtlas(15)
+        first = hud.QuadBuilder(atlas)
+        first.text(10.4, 20.6, "Earth 1.0 AU", (1.0, 0.5, 0.25, 1.0))
+        for k in range(3 * hud.QUAD_CACHE):
+            hud.QuadBuilder(atlas).text(float(k % 700), float(k // 700), f"label {k}", (1.0, 1.0, 1.0, 1.0))
+        again = hud.QuadBuilder(atlas)
+        again.text(10.4, 20.6, "Earth 1.0 AU", (1.0, 0.5, 0.25, 1.0))
+        np.testing.assert_array_equal(first.array(), again.array())
+        for caches in (atlas.runs, atlas.placed):
+            self.assertLessEqual(sum(len(cache) for cache in caches), 2 * hud.QUAD_CACHE)
+
     def test_offscreen_labels_are_dropped(self):
         atlas = hud.GlyphAtlas(15)
         self.assertEqual(len(hud.layout(atlas, [], [(-1000.0, 10.0, "x", (1, 1, 1))], 800, 600)), 0)
@@ -204,6 +231,26 @@ class GlTests(unittest.TestCase):
         img = np.frombuffer(self.fbo.read(components=3), dtype=np.uint8)
         self.assertGreater(int(img.max()), 150)
         self.assertGreaterEqual(lines.capacity, n)
+        lines.release()
+
+
+    def test_indexed_lines_match_plain_lines(self):
+        lines = trails.LineRenderer(self.ctx)
+        points = np.array([[-0.8, -0.5, 0], [0.0, 0.6, 0], [0.8, -0.5, 0], [-0.6, 0.2, 0], [0.6, 0.2, 0]], np.float32)
+        cols = np.array([[1, 0, 0, 1], [0, 1, 0, 1], [0, 0, 1, 0.5], [1, 1, 0, 1], [0, 1, 1, 0.7]], np.float32)
+        pairs = trails.chain_pairs([3, 2])
+        lines.draw(np.identity(4), points[pairs], cols[pairs])
+        plain = self.fbo.read(components=3)
+        self.fbo.clear(0.0, 0.0, 0.0, 1.0)
+        for _ in range(2):
+            lines.draw(np.identity(4), points, cols, index=pairs)
+            indexed = self.fbo.read(components=3)
+            self.fbo.clear(0.0, 0.0, 0.0, 1.0)
+            self.assertEqual(indexed, plain)
+        self.assertGreater(max(plain), 150)
+        lines.draw(np.identity(4), np.zeros((9000, 3), np.float32), np.ones((9000, 4), np.float32),
+                   index=np.zeros(9000, np.uint32))
+        self.assertGreaterEqual(lines.index_capacity, 9000)
         lines.release()
 
 

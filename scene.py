@@ -1,3 +1,4 @@
+import itertools
 import logging
 import math
 
@@ -18,6 +19,7 @@ DISPLAY_GAMMA = 2.2
 SIZE_TOLERANCE = 0.01
 EXTENT_TOLERANCE = 0.10
 LOCK_MIN_SINE = 1e-6
+VERSIONS = itertools.count(1)
 
 
 def pole_direction(ra_deg, dec_deg):
@@ -99,6 +101,7 @@ class Body:
         self.rotation_hours = None if not rotation_hours else float(rotation_hours)
         self.obliquity_deg = float(obliquity_deg)
         self.pole = None if pole_ra_deg is None else pole_direction(float(pole_ra_deg), float(pole_dec_deg))
+        self._tilt = None
         self.albedo = None if albedo is None else float(albedo)
         self.dot_color = tuple(float(c) for c in color)
         if kind == "star":
@@ -198,9 +201,14 @@ class Body:
         return (360.0 * t / (period * SECONDS_PER_HOUR)) % 360.0
 
     def tilt_matrix(self):
-        if self.pole is not None:
-            return align_up_to(self.pole)
-        return rotate((1.0, 0.0, 0.0), self.obliquity_deg)
+        key = (self.obliquity_deg, None if self.pole is None else tuple(float(x) for x in self.pole))
+        found = self._tilt
+        if found is None or found[0] != key:
+            matrix = align_up_to(self.pole) if self.pole is not None else rotate((1.0, 0.0, 0.0), self.obliquity_deg)
+            matrix.setflags(write=False)
+            found = (key, matrix)
+            self._tilt = found
+        return found[1]
 
     def orientation(self, t):
         frame = self.lock_frame()
@@ -236,6 +244,13 @@ class Scene:
     def __init__(self):
         self.bodies = []
         self.by_name = {}
+        self.version = next(VERSIONS)
+        self.world_array = None
+        self._stars = (None, [])
+
+    def changed(self):
+        self.version = next(VERSIONS)
+        self.world_array = None
 
     @classmethod
     def from_records(cls, records, locals_km, velocities=None):
@@ -283,6 +298,7 @@ class Scene:
         self.bodies.insert(index, body)
         self.by_name[body.name] = body
         body.world = body.local + parent.world if parent is not None else body.local.copy()
+        self.changed()
         log.debug("added %s (%s) under %s at index %d", body.name, body.kind, parent.name if parent else "the root",
                   index)
         return body
@@ -299,6 +315,7 @@ class Scene:
         if position.shape != (3,) or not np.all(np.isfinite(position)):
             raise ValueError(f"{name}: bad local position {position}")
         body.local = position.copy()
+        self.world_array = None
 
     def set_locals(self, positions):
         positions = np.asarray(positions, dtype=float)
@@ -310,6 +327,7 @@ class Scene:
             raise ValueError(f"positions that are not finite for {bad}")
         for body, position in zip(self.bodies, positions):
             body.local = position.copy()
+        self.world_array = None
 
     def set_velocities(self, velocities):
         velocities = np.asarray(velocities, dtype=float)
@@ -322,7 +340,32 @@ class Scene:
         for body, velocity in zip(self.bodies, velocities):
             body.local_vel = velocity.copy()
 
+    def sync(self, positions, velocities, world):
+        n = len(self.bodies)
+        arrays = []
+        for what, values in (("positions", positions), ("velocities", velocities), ("world positions", world)):
+            values = np.asarray(values, dtype=float)
+            if values.shape != (n, 3):
+                raise ValueError(f"expected {n} {what} of 3 numbers, got an array of shape {values.shape}")
+            if not np.isfinite(values).all():
+                bad = [self.bodies[i].name for i in np.nonzero(~np.isfinite(values).all(axis=1))[0][:5]]
+                raise ValueError(f"{what} that are not finite for {bad}")
+            arrays.append(values)
+        positions, velocities, world = arrays
+        for body, local, velocity, where in zip(self.bodies, positions, velocities, world):
+            body.local = local
+            body.local_vel = velocity
+            body.world = where
+        self.world_array = world
+
+    def positions(self):
+        world = self.world_array
+        if world is not None and len(world) == len(self.bodies):
+            return world
+        return np.array([body.world for body in self.bodies], dtype=float).reshape(-1, 3)
+
     def update_world(self):
+        self.world_array = None
         pending = [body for body in self.bodies if body.parent is None]
         done = 0
         while pending:
@@ -352,9 +395,14 @@ class Scene:
         body.parent = None
         self.bodies.remove(body)
         del self.by_name[body.name]
+        self.changed()
         self.update_world()
         log.info("removed %s; %d children moved to %s; %d bodies left", body.name, moved,
                  new_parent.name if new_parent else "the root", len(self.bodies))
 
     def stars(self):
-        return [body for body in self.bodies if body.kind == "star"]
+        version, stars = self._stars
+        if version != self.version:
+            stars = [body for body in self.bodies if body.kind == "star"]
+            self._stars = (self.version, stars)
+        return list(stars)

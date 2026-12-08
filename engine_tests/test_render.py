@@ -643,11 +643,15 @@ class OrbitTests(unittest.TestCase):
                           [1.0e6 + 1.496e8 + 4.0e5, 0.0, 0.0]])
         colours = [[1.0, 1.0, 0.0], [0.0, 0.4, 1.0], [0.5, 0.5, 0.5], [0.6, 0.6, 0.6]]
         kinds = ["star", "planet", "asteroid", "moon"]
-        verts, cols = rings.geometry([True, True, True, True], parent, local, velocity, gm, world, colours, kinds,
-                                     [False, False, False, True], 1, ["Sun", "Earth", "Rock", "Speck"])
+        points, shades, pairs = rings.geometry([True, True, True, True], parent, local, velocity, gm, world, colours,
+                                               kinds, [False, False, False, True], 1, ["Sun", "Earth", "Rock", "Speck"])
         big = len(orbits.anomaly_steps(2.0 * np.pi, orbits.SAMPLES)) - 1
         small = len(orbits.anomaly_steps(2.0 * np.pi, orbits.SMALL_SAMPLES)) - 1
+        self.assertEqual(len(points), big + small + 2)
+        self.assertEqual(pairs.dtype, np.uint32)
+        verts, cols = points[pairs], shades[pairs]
         self.assertEqual(len(verts), 2 * (big + small))
+        np.testing.assert_array_equal(pairs[1:2 * big - 1:2], pairs[2:2 * big:2])
         earth = verts[:2 * big]
         np.testing.assert_allclose(earth[0], world[1], rtol=1e-12, atol=1e-3)
         centre = 0.5 * (earth.max(axis=0) + earth.min(axis=0))

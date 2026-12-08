@@ -176,7 +176,7 @@ def propagate(r, v, mu, dt):
     free = ~bound
     span[free] = 0.1 * np.sqrt(rn0[free])
     with np.errstate(over="ignore", invalid="ignore"):
-        for _ in range(BRACKET_MAX_DOUBLINGS):
+        for _ in range(BRACKET_MAX_DOUBLINGS if free.any() else 0):
             f_end, _ = universal(np.sign(dt) * span)
             grow = free & (np.sign(dt) * f_end < 0.0)
             if not np.any(grow):
@@ -196,7 +196,7 @@ def propagate(r, v, mu, dt):
             lo = np.where(f < 0.0, chi, lo)
             hi = np.where(f >= 0.0, chi, hi)
             newton = chi - f / df
-            inside = (newton > lo) & (newton < hi) & np.isfinite(newton)
+            inside = (newton >= lo) & (newton <= hi) & np.isfinite(newton)
             nxt = np.where(inside, newton, 0.5 * (lo + hi))
             step = np.abs(nxt - chi)
             chi = np.where(done, chi, nxt)

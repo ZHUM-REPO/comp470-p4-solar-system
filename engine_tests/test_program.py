@@ -795,6 +795,25 @@ class UITests(ProgramCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             main.parse_args(["--fps", "-1"])
 
+    def test_the_log_file_option_and_the_run_reports_own_log(self):
+        self.assertEqual(main.parse_args([]).log, main.LOG_PATH)
+        self.assertEqual(main.parse_args(["--log", "elsewhere.log"]).log.name, "elsewhere.log")
+        import run_report
+        program = [suite for suite in run_report.suites(5) if suite.name == "Program run"][0]
+        self.assertEqual(program.log, run_report.PROGRAM_LOG)
+        self.assertEqual(program.command[-2:], ["--log", run_report.PROGRAM_LOG])
+        self.assertNotEqual(run_report.PROGRAM_LOG, main.LOG_PATH.name)
+
+    def test_the_built_in_graphics_hint(self):
+        hint = main.graphics_hint("Intel(R) Graphics", "win32")
+        self.assertIn("High performance", hint)
+        for path in main.interpreter_paths():
+            self.assertIn(path, hint)
+        self.assertIn("__NV_PRIME_RENDER_OFFLOAD=1", main.graphics_hint("Mesa Intel(R) UHD Graphics 620", "linux"))
+        self.assertIn("software", main.graphics_hint("llvmpipe (LLVM 15.0.7, 256 bits)", "linux"))
+        self.assertIsNone(main.graphics_hint("NVIDIA GeForce RTX 5070 Laptop GPU/PCIe/SSE2", "win32"))
+        self.assertIsNone(main.graphics_hint("Intel(R) Graphics", "darwin"))
+
     def test_the_sunspot_line_shows_noaas_value_for_the_simulated_month(self):
         start = datetime(2025, 1, 1)
 

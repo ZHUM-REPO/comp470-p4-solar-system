@@ -206,7 +206,7 @@ def normalize_rails(raw, n):
         mask[:min(n, len(raw))] = raw[:n]
         return mask
     items = list(raw)
-    if items and all(isinstance(x, (bool, np.bool_)) for x in items):
+    if items and {type(x) for x in items} <= {bool, np.bool_}:
         mask[:min(n, len(items))] = items[:n]
         return mask
     for j in items:
@@ -460,6 +460,10 @@ class Sandbox:
                 depth[k] = base
         self.levels = [np.nonzero(depth == d)[0] for d in range(depth.max() + 1)] if len(depth) else []
         self._pull_cache = {}
+        self._systems = {}
+        self._labelled = None
+        self._trail_rgb = np.array([np.asarray(c, dtype=np.float32)[:3] for c in self.colours],
+                                   dtype=np.float32).reshape(-1, 3)
 
     def root_index(self):
         roots = np.nonzero(self.parent_idx < 0)[0]
@@ -544,6 +548,14 @@ class Sandbox:
 
     def system_indices(self, i=None, labels=False):
         i = self.selected if i is None else i
+        key = (int(i), bool(labels))
+        found = self._systems.get(key)
+        if found is None:
+            found = self._system_indices(i, labels)
+            self._systems[key] = found
+        return list(found)
+
+    def _system_indices(self, i, labels):
         out = [i]
         p = int(self.parent_idx[i])
         out.extend(self.big_children[i] if labels else self.children[i])
@@ -714,14 +726,16 @@ class Sandbox:
             return self._pull_cache[i]
         gm = self.current_gm(i)
         mass = gm * 1e9 / G_SI if gm else None
+        items = [(j, vec) for j, vec in normalize_pulls(self.physics.pulls_on(i))
+                 if 0 <= j < len(self.records) and j != i]
         pulls = []
-        for j, vec in normalize_pulls(self.physics.pulls_on(i)):
-            if not (0 <= j < len(self.records)) or j == i:
-                continue
-            mag = float(np.linalg.norm(vec))
-            if mag <= 0.0:
-                continue
-            pulls.append(Pull(j, self.names[j], vec / mag, mag, mass * mag if mass else None, self.colours[j]))
+        if items:
+            vecs = np.array([vec for _, vec in items], dtype=np.float64).reshape(-1, 3)
+            mags = np.sqrt(np.einsum("ij,ij->i", vecs, vecs))
+            for (j, _), vec, mag in zip(items, vecs, mags):
+                if mag > 0.0:
+                    mag = float(mag)
+                    pulls.append(Pull(j, self.names[j], vec / mag, mag, mass * mag if mass else None, self.colours[j]))
         pulls.sort(key=lambda p: -p.accel)
         self._pull_cache[i] = pulls
         return pulls
@@ -871,14 +885,13 @@ class Sandbox:
 
     def trail_geometry(self, cam):
         if self.trail_mode == 0:
-            return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 4), dtype=np.float32)
-        idx = self.system_indices() if self.trail_mode == 1 else range(len(self.records))
-        entries = []
-        for i in idx:
-            p = int(self.parent_idx[i])
-            if p >= 0:
-                entries.append((self.trails.points_of(self.names[i]), self.world[p], self.local[i], self.colours[i]))
-        return trails.batch_segments(entries, cam)
+            idx = np.zeros(0, dtype=int)
+        else:
+            idx = np.asarray(self.system_indices() if self.trail_mode == 1 else range(len(self.records)), dtype=int)
+        idx = idx[self.parent_idx[idx] >= 0]
+        points = [self.trails.points_of(self.names[i]) for i in idx]
+        offsets = self.world[self.parent_idx[idx]] - np.asarray(cam, dtype=np.float64)
+        return trails.trail_points(points, offsets, self.local[idx], self._trail_rgb[idx])
 
     def arrow_scale(self, i, dist):
         radius = number(self.records[i], "radius_eq") or 0.0
@@ -938,8 +951,10 @@ class Sandbox:
         drawn = self.drawn_mask()
         idx = self.system_indices(labels=True)
         seen = set(idx)
-        idx += sorted((j for j in range(len(self.names)) if self.kinds[j] in ALWAYS_LABELLED and j not in seen),
-                      key=lambda j: (-KIND_RANK.get(self.kinds[j], 0), j))
+        if self._labelled is None:
+            self._labelled = sorted((j for j in range(len(self.names)) if self.kinds[j] in ALWAYS_LABELLED),
+                                    key=lambda j: (-KIND_RANK.get(self.kinds[j], 0), j))
+        idx += [j for j in self._labelled if j not in seen]
         idx = [j for j in idx if drawn[j]]
         if not idx:
             return []
@@ -1002,8 +1017,8 @@ class Sandbox:
                     self._hud = None
             cam = camera_from_view(self.view)
             vp = relative_vp(self.view, self.proj)
-            verts, cols = self.trail_geometry(cam)
-            self._lines.draw(vp, verts, cols, "lines")
+            verts, cols, pairs = self.trail_geometry(cam)
+            self._lines.draw(vp, verts, cols, "lines", index=pairs)
             if self.show_arrows:
                 verts, cols = self.arrow_geometry(cam)
                 self._lines.draw(vp, verts, cols, "triangles", depth_test=False)

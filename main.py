@@ -30,6 +30,9 @@ from render import DEPTH_BITS, FocusCamera, Renderer
 from scene import Scene
 
 LOG_PATH = Path(__file__).resolve().with_name("solar_system.log")
+SOFTWARE_GL = ("llvmpipe", "softpipe", "swrast", "gdi generic", "basic render", "swiftshader")
+BUILT_IN_GPU = ("intel", "radeon(tm) graphics", "radeon graphics")
+log_file = LOG_PATH
 TITLE = "Solar System Explorer"
 START_FOCUS = "Sun"
 START_DISTANCE_AU = 80.0
@@ -84,6 +87,8 @@ log = logging.getLogger("main")
 
 
 def setup_logging(path=LOG_PATH):
+    global log_file
+    log_file = Path(path)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
@@ -108,6 +113,30 @@ def setup_logging(path=LOG_PATH):
     glfw.set_error_callback(log_glfw_error)
     if problem is not None:
         log.warning("could not open the log file %s (%s); logging to the console only", path, problem)
+
+
+def interpreter_paths():
+    paths = (sys.executable, getattr(sys, "_base_executable", None) or sys.executable)
+    return list(dict.fromkeys(str(Path(p)) for p in paths if p))
+
+
+def graphics_hint(renderer, system=None):
+    name = str(renderer).lower()
+    system = system or sys.platform
+    if any(word in name for word in SOFTWARE_GL):
+        return (f"OpenGL is running in software ({renderer}), so the frame rate stays low; install the driver for "
+                "this computer's graphics card so the program can use it")
+    if not any(word in name for word in BUILT_IN_GPU):
+        return None
+    if system.startswith("win"):
+        return (f"drawing on {renderer}, the processor's built-in graphics. If this computer also has an NVIDIA or "
+                f"AMD graphics card, open Settings > System > Display > Graphics, add {' and '.join(interpreter_paths())}"
+                ", set them to High performance, and start the program again")
+    if system.startswith("linux"):
+        return (f"drawing on {renderer}, the processor's built-in graphics. If this computer also has an NVIDIA card, "
+                "start the program with __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia in front; "
+                "for an AMD card, DRI_PRIME=1")
+    return None
 
 
 def log_uncaught(kind, value, trace):
@@ -164,7 +193,8 @@ def crash_course(r, v, mu, radius, sim_dt, was_closing):
     distance = np.linalg.norm(r, axis=1)
     with np.errstate(divide="ignore", invalid="ignore"):
         energy = 0.5 * np.einsum("ij,ij->i", v, v) - mu / distance
-        h2 = np.einsum("ij,ij->i", np.cross(r, v), np.cross(r, v))
+        h = orbits.cross_rows(r, v)
+        h2 = np.einsum("ij,ij->i", h, h)
         e = np.sqrt(np.maximum(1.0 + 2.0 * energy * h2 / (mu * mu), 0.0))
         dives = (mu > 0.0) & (h2 / (mu * (1.0 + e)) < radius)
     closing = np.einsum("ij,ij->i", r, v) < 0.0
@@ -320,14 +350,11 @@ class Explorer:
         world = np.asarray(self.sandbox.world, dtype=float)
         if len(world) != len(bodies):
             return self.camera.distance()
-        key = (id(self.scene), len(bodies))
-        if getattr(self, "_gap_key", None) != key:
-            self._gap_key = key
-            self._gap_radius = np.array([body.radius_eq if body.has_size else 0.0 for body in bodies], dtype=float)
-        sized = self._gap_radius > 0.0
+        radius = self.renderer.statics(self.scene)["radius"]
+        sized = radius > 0.0
         gaps = [self.camera.distance()]
         if sized.any():
-            gaps.append(float(np.min(np.abs(np.linalg.norm(world[sized] - where, axis=1) - self._gap_radius[sized]))))
+            gaps.append(float(np.min(np.abs(np.linalg.norm(world[sized] - where, axis=1) - radius[sized]))))
         return min(gaps)
 
     def fly(self, held, dt):
@@ -422,7 +449,7 @@ class Explorer:
                  "stays where it was and turns to the selected body")
 
     def has_black_hole(self):
-        return any(body.kind == "black hole" and body.has_size for body in self.scene.bodies)
+        return bool(self.renderer.statics(self.scene)["holes"])
 
     def selected_hole(self):
         box = self.sandbox
@@ -519,7 +546,7 @@ class Explorer:
             text = getattr(self, f"scenario_{name}")()
         except Exception:
             log.exception("the scenario %s failed", name)
-            box.say(f"that scenario failed; see {LOG_PATH.name}")
+            box.say(f"that scenario failed; see {log_file.name}")
             self.refresh_scene(f"after the failed scenario {name}")
             return False
         self.refresh_scene(f"scenario {name}")
@@ -674,9 +701,7 @@ class Explorer:
         self.swallow(float(sim_dt or 0.0))
         if len(self.sandbox.local) != len(self.scene.bodies):
             self.rebuild_scene("body counts differ")
-        self.scene.set_locals(self.sandbox.local)
-        self.scene.set_velocities(self.physics.local_velocities())
-        self.scene.update_world()
+        self.scene.sync(self.sandbox.local, self.physics.local_velocities(), self.sandbox.world)
         self.sync_focus()
         if self.camera.keep_outside():
             self.queue_events([f"{self.camera.body.name} grew past the camera, so the view moved back; scroll to zoom out"])
@@ -705,10 +730,24 @@ class Explorer:
         self.sandbox.say(f"{count} small moons with no measured size {'shown' if self.show_small else 'hidden'}"
                          f"{'' if self.show_small else ' (still simulated; Tab or U shows them)'}")
 
+    def scene_arrays(self):
+        key = (self.scene.version, id(self.sandbox), len(self.sandbox.kinds))
+        if getattr(self, "_arrays_key", None) != key:
+            bodies = self.scene.bodies
+            kinds = np.array(self.sandbox.kinds, dtype=object)
+            self._arrays = {
+                "kinds": kinds,
+                "small": np.array([body.kind == "moon" and not body.has_size for body in bodies], dtype=bool),
+                "always": np.isin(kinds, ALWAYS_SHOWN),
+                "colours": np.array([body.dot_color for body in bodies], dtype=float).reshape(-1, 3),
+            }
+            self._arrays_key = key
+        return self._arrays
+
     def view_masks(self):
-        kinds = np.array(self.sandbox.kinds, dtype=object)
+        arrays = self.scene_arrays()
+        kinds, small = arrays["kinds"], arrays["small"]
         parent = np.asarray(self.sandbox.parent_idx, dtype=int)
-        small = np.array([body.kind == "moon" and not body.has_size for body in self.scene.bodies], dtype=bool)
         n = len(kinds)
         system = np.zeros(n, dtype=bool)
         i = self.sandbox.selected
@@ -720,15 +759,14 @@ class Explorer:
             if not self.show_small:
                 system &= ~small
             system[i] = True
-        shown = np.isin(kinds, ALWAYS_SHOWN) | system
+        shown = arrays["always"] | system
         return shown, shown & (parent >= 0)
 
     def orbit_lines(self, rings):
-        bodies = self.scene.bodies
+        arrays = self.scene_arrays()
         return self.orbits.geometry(
             rings, self.physics.parent, self.sandbox.local, self.physics.local_velocities(), self.physics.gm,
-            np.array([body.world for body in bodies]), np.array([body.dot_color for body in bodies]),
-            self.sandbox.kinds, [body.kind == "moon" and not body.has_size for body in bodies], self.sandbox.selected,
+            self.scene.positions(), arrays["colours"], self.sandbox.kinds, arrays["small"], self.sandbox.selected,
             self.sandbox.names)
 
     def prepare_view(self, ui_scale):
@@ -845,7 +883,11 @@ class Window(App):
         else:
             glfw.swap_interval(0)
             log.info("frame rate: vsync off, %s", f"capped at {fps} fps" if fps else "no cap")
-        log.info("OpenGL %s on %s", self.ctx.info["GL_VERSION"], self.ctx.info["GL_RENDERER"])
+        renderer = self.ctx.info["GL_RENDERER"]
+        log.info("OpenGL %s on %s", self.ctx.info["GL_VERSION"], renderer)
+        hint = graphics_hint(renderer)
+        if hint:
+            log.warning(hint)
         self.max_frames = max_frames
         self.check_framebuffer()
         self.explorer = Explorer(self.ctx)
@@ -942,6 +984,8 @@ def parse_args(argv=None):
                         help=f"most frames per second (default {MAX_FPS}; 0 for no cap)")
     parser.add_argument("--vsync", action="store_true",
                         help="keep the course's vsync, so the frame rate follows the screen")
+    parser.add_argument("--log", type=Path, default=LOG_PATH, metavar="FILE",
+                        help=f"log file to write (default {LOG_PATH.name} next to main.py; run_report.py uses its own)")
     args = parser.parse_args(argv)
     if args.frames is not None and args.frames < 1:
         parser.error("--frames must be 1 or more")
@@ -952,8 +996,8 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
-    setup_logging()
-    log.info("starting, log file %s", LOG_PATH)
+    setup_logging(args.log)
+    log.info("starting, log file %s", log_file)
     log_versions()
     window = None
     try:
