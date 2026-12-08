@@ -10,6 +10,7 @@ FONT_PX = 15
 PADDING = 10
 MARGIN = 12
 GUTTER = 4
+LABEL_BOX_ALPHA = 0.25
 
 FONT_CANDIDATES = [
     "DejaVuSansMono.ttf",
@@ -95,7 +96,7 @@ def fmt_length(km, au_km):
 
 def fmt_radius(eq_km, polar_km):
     if eq_km is None:
-        return "size not measured (drawn as a dot)"
+        return "size not measured (drawn as an icon)"
     if polar_km is None or abs(polar_km - eq_km) < 1e-9:
         return f"{eq_km:,.1f} km radius"
     return f"{eq_km:,.1f} km equatorial, {polar_km:,.1f} km polar"
@@ -137,6 +138,9 @@ def load_font(px):
         return ImageFont.load_default(), "Pillow bitmap default"
 
 
+WIDTH_CACHE = 4096
+QUAD_CACHE = 512
+
 class GlyphAtlas:
     def __init__(self, px=FONT_PX):
         font, self.font_name = load_font(px)
@@ -175,10 +179,71 @@ class GlyphAtlas:
                            (cx + self.quad_w) / self.width, (cy + self.quad_h) / self.height)
         self.solid_uv = ((self.quad_w * 0.5) / self.width, (self.quad_h * 0.5) / self.height)
         self.image = image
+        self.widths = {}
+        self.runs = ({}, {})
+        self.placed = ({}, {})
         log.info("glyph atlas built: %d glyphs, %dx%d px", len(CHARSET), self.width, self.height)
 
     def text_width(self, text):
-        return sum(self.advance.get(ch, self.advance["?"]) for ch in text)
+        width = self.widths.get(text)
+        if width is None:
+            if len(self.widths) >= WIDTH_CACHE:
+                self.widths.clear()
+            width = sum(self.advance.get(ch, self.advance["?"]) for ch in text)
+            self.widths[text] = width
+        return width
+
+    def remembered(self, caches, key, make):
+        new, old = caches
+        found = new.get(key)
+        if found is None:
+            found = old.get(key)
+            if found is None:
+                found = make()
+            if len(new) >= QUAD_CACHE:
+                old = new
+                new = {}
+                caches = (new, old)
+            new[key] = found
+        return found, caches
+
+    def run(self, text):
+        found, self.runs = self.remembered(self.runs, text, lambda: self.make_run(text))
+        return found
+
+    def make_run(self, text):
+        chars = [ch if ch in self.uv else "?" for ch in text]
+        advances = np.array([self.advance[ch] for ch in chars], dtype=np.float64)
+        drawn = np.array([k for k, ch in enumerate(chars) if ch != " "], dtype=np.int64)
+        uv = np.array([self.uv[chars[k]] for k in drawn], dtype=np.float64).reshape(-1, 4)
+        template = np.zeros((len(drawn), 6, 8), dtype=np.float32)
+        for corner, (dx, dy, us, vs) in enumerate(((0, 0, 0, 1), (1, 0, 2, 1), (1, 1, 2, 3),
+                                                   (0, 0, 0, 1), (1, 1, 2, 3), (0, 1, 0, 3))):
+            template[:, corner, 0] = dx * self.quad_w
+            template[:, corner, 1] = dy * self.quad_h
+            template[:, corner, 2] = uv[:, us]
+            template[:, corner, 3] = uv[:, vs]
+        return np.concatenate(([0.0], advances)), drawn, template
+
+    def place(self, text, pen, y, colour):
+        found, self.placed = self.remembered(self.placed, (text, pen, y, colour),
+                                             lambda: self.make_place(text, pen, y, colour))
+        return found
+
+    def make_place(self, text, pen, y, colour):
+        steps, drawn, template = self.run(text)
+        steps = steps.copy()
+        steps[0] = pen
+        pens = np.cumsum(steps)
+        block = None
+        if len(drawn):
+            block = template.copy()
+            block[:, :, 0] += (np.round(pens[drawn]) - self.gutter)[:, None]
+            block[:, :, 1] += y - self.gutter
+            block[:, :, 4:] = colour
+            block = block.reshape(-1, 8)
+            block.setflags(write=False)
+        return block, float(pens[-1])
 
     def block_size(self, lines):
         if not lines:
@@ -198,16 +263,12 @@ class QuadBuilder:
     def text(self, x, y, text, colour):
         pen = float(round(x))
         y = float(round(y))
-        for ch in text:
-            if ch not in self.atlas.uv:
-                ch = "?"
-            u0, v0, u1, v1 = self.atlas.uv[ch]
-            if ch != " ":
-                g = self.atlas.gutter
-                qx = float(round(pen)) - g
-                self._quad(qx, y - g, qx + self.atlas.quad_w, y - g + self.atlas.quad_h, u0, v0, u1, v1, colour)
-            pen += self.atlas.advance[ch]
-        return pen
+        if not text:
+            return pen
+        block, end = self.atlas.place(text, pen, y, tuple(float(c) for c in colour))
+        if block is not None:
+            self.rows.append(block)
+        return end
 
     def _quad(self, x0, y0, x1, y1, u0, v0, u1, v1, colour):
         r, g, b, a = colour
@@ -219,7 +280,32 @@ class QuadBuilder:
     def array(self):
         if not self.rows:
             return np.zeros((0, 8), dtype=np.float32)
-        return np.asarray(self.rows, dtype=np.float32)
+        parts, pending = [], []
+        for item in self.rows:
+            if isinstance(item, np.ndarray):
+                if pending:
+                    parts.append(np.asarray(pending, dtype=np.float32))
+                    pending = []
+                parts.append(item)
+            else:
+                pending.append(item)
+        if pending:
+            parts.append(np.asarray(pending, dtype=np.float32))
+        return np.concatenate(parts).astype(np.float32, copy=False)
+
+
+def block_rect(atlas, lines, anchor, width, height):
+    w, h = atlas.block_size(lines)
+    if anchor == "tl":
+        x0, y0 = MARGIN, MARGIN
+    elif anchor == "tr":
+        x0, y0 = width - MARGIN - w - 2 * PADDING, MARGIN
+    elif anchor == "bl":
+        x0, y0 = MARGIN, height - MARGIN - h - 2 * PADDING
+    else:
+        x0, y0 = (width - w) / 2 - PADDING, (height - h) / 2 - PADDING
+    x0, y0 = round(x0), round(y0)
+    return x0, y0, x0 + w + 2 * PADDING, y0 + h + 2 * PADDING
 
 
 def layout(atlas, blocks, labels, width, height):
@@ -227,25 +313,16 @@ def layout(atlas, blocks, labels, width, height):
     for label in labels:
         x, y, text, colour = label
         if -200 < x < width and -40 < y < height:
+            alpha = float(colour[3]) if len(colour) > 3 else 1.0
             w = atlas.text_width(text)
-            builder.rect(x - 2, y, x + w + 3, y + atlas.line_height, (0.0, 0.0, 0.0, 0.45))
-            builder.text(x, y, text, (colour[0], colour[1], colour[2], 1.0))
+            builder.rect(x - 2, y, x + w + 3, y + atlas.line_height, (0.0, 0.0, 0.0, LABEL_BOX_ALPHA * alpha))
+            builder.text(x, y, text, (colour[0], colour[1], colour[2], alpha))
     for block in blocks:
         lines = [line for line in block["lines"] if line is not None]
         if not lines:
             continue
-        w, h = atlas.block_size(lines)
-        anchor = block.get("anchor", "tl")
-        if anchor == "tl":
-            x0, y0 = MARGIN, MARGIN
-        elif anchor == "tr":
-            x0, y0 = width - MARGIN - w - 2 * PADDING, MARGIN
-        elif anchor == "bl":
-            x0, y0 = MARGIN, height - MARGIN - h - 2 * PADDING
-        else:
-            x0, y0 = (width - w) / 2 - PADDING, (height - h) / 2 - PADDING
-        x0, y0 = round(x0), round(y0)
-        builder.rect(x0, y0, x0 + w + 2 * PADDING, y0 + h + 2 * PADDING, block.get("background", (0.02, 0.03, 0.08, 0.72)))
+        x0, y0, x1, y1 = block_rect(atlas, lines, block.get("anchor", "tl"), width, height)
+        builder.rect(x0, y0, x1, y1, block.get("background", (0.02, 0.03, 0.08, 0.72)))
         colours = block.get("colours") or {}
         base = block.get("colour", (0.92, 0.94, 1.0, 1.0))
         for k, line in enumerate(lines):
@@ -281,7 +358,9 @@ class Hud:
         self.capacity = size
 
     def draw(self, width, height, blocks, labels):
-        data = layout(self.atlas, blocks, labels, width, height)
+        self.draw_rows(width, height, layout(self.atlas, blocks, labels, width, height))
+
+    def draw_rows(self, width, height, data):
         if len(data) == 0:
             return
         self._grow(len(data))

@@ -14,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 REPORT_FILE = ROOT / "RUN_REPORT.md"
 LOG_FILE = ROOT / "run_report.log"
+PROGRAM_LOG = "program_run.log"
 COMMON_SHA256 = "667cbc68c1b666b0a843147f09d0dc4e4dd7cb894e1b6669e1321a9a37a1db02"
 LIBRARIES = (("numpy", "numpy"), ("moderngl", "moderngl"), ("glfw", "glfw"), ("PyOpenGL", "OpenGL"),
              ("Pillow", "PIL"))
@@ -52,11 +53,13 @@ def suites(frames):
               "evidence/evidence.log", None, False, r"^z-fighting starts.*$"),
         Suite("Depth buffer bits", "evidence/depth_bits.py", [python, "evidence/depth_bits.py"],
               "evidence/evidence.log", None, True, r"^Depth buffer: .*$"),
-        Suite("Engine tests", "main.py, scene.py, render.py, shading.py, assets.py, engine_tests/",
+        Suite("Engine tests", "main.py, scene.py, render.py, shading.py, assets.py, sky.py, ui.py, orbits.py, "
+              "facts.py, solar.py, blackhole.py, holeview.py, derive_maps.py, engine_tests/",
               [python, "-m", "unittest", "discover", "-s", "engine_tests", "-t", "."],
               "engine_tests/engine_tests.log", None, False, "unittest"),
-        Suite("Program run", "main.py (the whole program)", [python, "main.py", "--frames", str(frames)],
-              "solar_system.log", None, True, r"window closed: (.*)$"),
+        Suite("Program run", "main.py (the whole program)",
+              [python, "main.py", "--frames", str(frames), "--log", PROGRAM_LOG], PROGRAM_LOG, None, True,
+              r"window closed: (.*)$"),
     ]
 
 

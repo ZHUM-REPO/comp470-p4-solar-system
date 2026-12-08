@@ -27,6 +27,8 @@ PHOTOJOURNAL = "https://photojournal.jpl.nasa.gov/catalog/"
 VTAD = "NASA Visualization Technology Applications and Development (VTAD), science.nasa.gov/3d-resources"
 EQUIRECT = "equirectangular, north up, left edge taken as 180 W"
 DERIVED = "derived by derive_maps.py"
+SUN_MODEL_PAGE = "https://science.nasa.gov/learn/heat/resource/sun-3d-model"
+SUN_MODEL_FILE = "Sun_1_1391000.glb"
 
 TEXTURES = {
     "Earth": Texture("earth_bmng_200405.jpg",
@@ -93,6 +95,40 @@ SHAPES = {
 
 TEXTURES = {name: entry._replace(note=entry.note + "; " + FETCHED) for name, entry in TEXTURES.items()}
 SHAPES = {name: entry._replace(note=entry.note + "; " + FETCHED) for name, entry in SHAPES.items()}
+TEXTURES["Sun"] = Texture("sun_vtad.jpg", SUN_MODEL_PAGE, VTAD + ", Sun 3D Model, " + SUN_MODEL_FILE + " (a sphere of "
+                          "3072 triangles with a 2048x1536 emissive map laid out as a cube cross)", DERIVED + ": the "
+                          "model's map unwrapped onto a 2048x1024 equirectangular map through the model's own "
+                          "triangles, no other change; " + EQUIRECT + "; north is the model's up axis and, as the Sun "
+                          "has no fixed surface, longitude 0 is the model's own x axis; file downloaded 2026-12-06")
+
+SHARP_WIDTH = 8192
+SHARP = {
+    "Earth": Texture("earth_bmng_200405_sharp.jpg",
+                     "https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/"
+                     "base-topography-bathymetry/",
+                     "NASA Earth Observatory, Blue Marble Next Generation with topography and bathymetry, May 2004 "
+                     "(Reto Stockli), world.topo.bathy.200405.3x21600x10800.jpg, resampled from 21600x10800",
+                     EQUIRECT + "; no clouds; the same May 2004 map as the normal one; " + DERIVED +
+                     "; file downloaded 2026-12-07"),
+    "Moon": Texture("moon_lroc_sharp.jpg", "https://svs.gsfc.nasa.gov/4720",
+                    "NASA's Scientific Visualization Studio, CGI Moon Kit lroc_color_16bit_srgb_8k.tif (LROC WAC colour, "
+                    "2025 version, 8192x4096), its 16-bit sRGB values cut to their top 8 bits",
+                    EQUIRECT + "; centred on 0 longitude per the SVS page; " + DERIVED + "; file downloaded 2026-12-07"),
+    "Mercury": Texture("mercury_messenger_sharp.jpg", PHOTOJOURNAL + "PIA15063",
+                       "NASA/Johns Hopkins University Applied Physics Laboratory/Carnegie Institution of Washington, "
+                       "MESSENGER MDIS global mosaic PIA15063, full 6132x3066", EQUIRECT + "; greyscale; " + DERIVED +
+                       "; " + FETCHED),
+    "Jupiter": Texture("jupiter_cassini_sharp.jpg", PHOTOJOURNAL + "PIA07782",
+                       "NASA/JPL/Space Science Institute, Cassini ISS cylindrical map PIA07782 (December 2000), full "
+                       "3601x1801", EQUIRECT + "; " + DERIVED + "; " + FETCHED),
+}
+
+SKY = Texture("starmap_2020_4k.jpg", "https://svs.gsfc.nasa.gov/4851",
+              "NASA/Goddard Space Flight Center Scientific Visualization Studio, Deep Star Maps 2020 by Ernie "
+              "Wright, starmap_2020_4k.exr (4096x2048); Gaia DR2 data ESA/Gaia/DPAC",
+              "plate carree in ICRF/J2000 right ascension and declination, centred on 0h with right ascension "
+              "increasing to the left, north up; NASA's linear values encoded to 8-bit sRGB with no other change; "
+              "file downloaded 2026-12-06")
 
 ELLIPSOIDS = {
     "Pallas": Ellipsoid((568.0, 532.0, 448.0), SBDB + "2 extent; " + READ),
@@ -172,6 +208,11 @@ def texture_path(name):
     return None if entry is None else TEXTURE_DIR / entry.file
 
 
+def sharp_path(name):
+    entry = SHARP.get(name)
+    return None if entry is None else TEXTURE_DIR / entry.file
+
+
 def shape_path(name):
     entry = SHAPES.get(name)
     return None if entry is None else SHAPE_DIR / entry.file
@@ -190,10 +231,15 @@ def check_files():
     for name, entry in SHAPES.items():
         if not (SHAPE_DIR / entry.file).is_file():
             missing.append(f"{name}: shapes/{entry.file}")
+    if not (TEXTURE_DIR / SKY.file).is_file():
+        missing.append(f"background: textures/{SKY.file}")
+    for name, entry in SHARP.items():
+        if not (TEXTURE_DIR / entry.file).is_file():
+            missing.append(f"{name}: sharp map textures/{entry.file}")
     for item in missing:
         log.error("asset file missing: %s", item)
-    log.info("asset catalogue: %d maps, %d shape models, ring tables for %s; %d files missing",
-             len(TEXTURES), len(SHAPES), ", ".join(RINGS), len(missing))
+    log.info("asset catalogue: %d maps, %d sharp maps for close views, %d shape models, a background star map, ring "
+             "tables for %s; %d files missing", len(TEXTURES), len(SHARP), len(SHAPES), ", ".join(RINGS), len(missing))
     return missing
 
 
@@ -201,6 +247,9 @@ def describe():
     lines = []
     for name, entry in TEXTURES.items():
         lines.append(f"{name}: map textures/{entry.file} ({entry.credit}; {entry.note}) from {entry.source}")
+    for name, entry in SHARP.items():
+        lines.append(f"{name}: sharp map textures/{entry.file} for close views ({entry.credit}; {entry.note}) from "
+                     f"{entry.source}")
     for name, entry in SHAPES.items():
         lines.append(f"{name}: shape shapes/{entry.file} ({entry.credit}; {entry.note}) from {entry.source}")
     for name, entry in ELLIPSOIDS.items():
@@ -209,6 +258,7 @@ def describe():
         lines.append(f"{name}: geometric albedo {entry.value:g} from {entry.source}")
     for name, bands in RINGS.items():
         lines.append(f"{name}: {len(bands)} ring bands from {RING_SOURCES[name]}")
+    lines.append(f"background: textures/{SKY.file} ({SKY.credit}; {SKY.note}) from {SKY.source}")
     lines.append(f"mapped moons keep 0 longitude toward their planet, following {LOCK_SOURCE}")
     lines.append(f"depth demo shell: a sphere of {EARTH_CORE_RADIUS_KM:g} km inside {SHELL_BODY} from "
                  f"{EARTH_CORE_SOURCE}")

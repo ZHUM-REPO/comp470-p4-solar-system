@@ -6,6 +6,8 @@ log = logging.getLogger(__name__)
 TRAIL_POINTS = 360
 MIN_STEP = 0.02
 MAX_STEP = 0.5
+TRAIL_CALM_FRAMES = 120
+TRAIL_LOG_NAMES = 8
 TRAIL_ALPHA = 0.85
 
 LINE_VERTEX_SHADER = """
@@ -64,58 +66,85 @@ class Trail:
         return np.concatenate([self.buf[self.start:], self.buf[:end - len(self.buf)]])
 
 
+def found_mask(found):
+    return np.array([trail is not None for trail in found], dtype=bool)
+
+
 class TrailStore:
     def __init__(self, max_points=TRAIL_POINTS, min_step=MIN_STEP, max_step=MAX_STEP):
         self.max_points = max_points
+        self.fast_names = {}
         self.min_step = min_step
         self.max_step = max_step
         self.trails = {}
+        self.frame = 0
+        self._order = None
         log.info("trail store ready: %d points per body, sample every %.3f of the parent distance, reset above %.2f",
                  max_points, min_step, max_step)
 
-    def update(self, names, parent_names, local_positions):
-        local = np.asarray(local_positions, dtype=np.float64)
+    def _match(self, names, parent_names, local):
+        order = self._order
+        if order is not None and order[0] == names and order[1] == parent_names:
+            return order[2], order[3], order[4]
         n = len(names)
         lasts = np.zeros((n, 3))
+        found = [None] * n
         known = np.zeros(n, dtype=bool)
-        found = []
         for i, name in enumerate(names):
             parent = parent_names[i]
             if parent is None:
-                found.append(None)
                 continue
             trail = self.trails.get(name)
             if trail is None or trail.parent != parent:
                 trail = Trail(parent, self.max_points)
                 trail.append(local[i])
                 self.trails[name] = trail
-                found.append(None)
-                continue
+            else:
+                known[i] = True
             lasts[i] = trail.last()
-            known[i] = True
-            found.append(trail)
+            found[i] = trail
+        self._order = (list(names), list(parent_names), lasts, found, found_mask(found))
+        return lasts, found, known
+
+    def update(self, names, parent_names, local_positions):
+        local = np.asarray(local_positions, dtype=np.float64)
+        self.frame += 1
+        lasts, found, known = self._match(names, parent_names, local)
         idx = np.nonzero(known)[0]
-        if len(idx) == 0:
-            return
-        rel = local[idx]
-        r = np.linalg.norm(rel, axis=1)
-        step = np.linalg.norm(rel - lasts[idx], axis=1) / np.where(r > 0.0, r, np.inf)
-        for k in idx[step > self.max_step]:
-            trail = found[k]
-            if not trail.too_fast:
-                log.info("trail of %s reset: it moved too far in one frame", names[k])
-            trail.reset(local[k])
-            trail.too_fast = True
-        for k in idx[(step >= self.min_step) & (step <= self.max_step)]:
-            trail = found[k]
-            trail.append(local[k])
-            trail.too_fast = False
+        if len(idx):
+            rel = local[idx]
+            r = np.linalg.norm(rel, axis=1)
+            step = np.linalg.norm(rel - lasts[idx], axis=1) / np.where(r > 0.0, r, np.inf)
+            newly = []
+            for k in idx[step > self.max_step]:
+                trail = found[k]
+                if names[k] not in self.fast_names:
+                    newly.append(names[k])
+                self.fast_names[names[k]] = self.frame
+                trail.reset(local[k])
+                trail.too_fast = True
+                lasts[k] = local[k]
+            if newly:
+                log.info("trails cleared for %d bodies that move too far in one frame at this speed: %s%s",
+                         len(newly), ", ".join(newly[:TRAIL_LOG_NAMES]), " ..." if len(newly) > TRAIL_LOG_NAMES else "")
+            for k in idx[(step >= self.min_step) & (step <= self.max_step)]:
+                trail = found[k]
+                trail.append(local[k])
+                trail.too_fast = False
+                lasts[k] = local[k]
+        if self.fast_names and self.frame - min(self.fast_names.values()) >= TRAIL_CALM_FRAMES:
+            for name, since in list(self.fast_names.items()):
+                if self.frame - since >= TRAIL_CALM_FRAMES:
+                    del self.fast_names[name]
+                    log.debug("trail of %s draws again", name)
 
     def forget(self, name):
+        self._order = None
         if self.trails.pop(name, None) is not None:
             log.info("trail of %s removed", name)
 
     def clear(self):
+        self._order = None
         self.trails.clear()
         log.info("all trails cleared")
 
@@ -169,6 +198,57 @@ def batch_segments(entries, camera, alpha=TRAIL_ALPHA):
     return verts.astype(np.float32), cols
 
 
+LAYOUT_CACHE = 4
+LAYOUTS = {}
+
+
+def chain_layout(lengths):
+    lengths = np.asarray(lengths, dtype=np.int64)
+    key = lengths.tobytes()
+    found = LAYOUTS.pop(key, None)
+    if found is not None:
+        LAYOUTS[key] = found
+    else:
+        while len(LAYOUTS) >= LAYOUT_CACHE:
+            LAYOUTS.pop(next(iter(LAYOUTS)))
+        first = np.cumsum(lengths) - lengths
+        position = np.arange(int(lengths.sum())) - np.repeat(first, lengths)
+        last = np.repeat(lengths - 1, lengths)
+        seg = np.nonzero(position < last)[0]
+        pairs = np.empty(2 * len(seg), dtype=np.uint32)
+        pairs[0::2] = seg
+        pairs[1::2] = seg + 1
+        ramp = (position / np.maximum(last, 1)) ** 1.5
+        for array in (pairs, ramp):
+            array.setflags(write=False)
+        found = (pairs, ramp)
+        LAYOUTS[key] = found
+    return found
+
+
+def chain_pairs(lengths):
+    return chain_layout(lengths)[0]
+
+
+def trail_points(point_lists, offsets, current, colours, alpha=TRAIL_ALPHA):
+    count = len(point_lists)
+    if count == 0:
+        return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 4), dtype=np.float32), np.zeros(0, dtype=np.uint32)
+    current = np.asarray(current, dtype=np.float64).reshape(count, 3)
+    parts = []
+    for pts, now in zip(point_lists, current):
+        parts.append(pts)
+        parts.append(now[None])
+    lengths = np.array([len(pts) for pts in point_lists], dtype=np.int64) + 1
+    points = np.concatenate(parts)
+    points += np.repeat(np.asarray(offsets, dtype=np.float64).reshape(count, 3), lengths, axis=0)
+    pairs, ramp = chain_layout(lengths)
+    cols = np.empty((len(points), 4), dtype=np.float32)
+    cols[:, :3] = np.repeat(np.asarray(colours, dtype=np.float32).reshape(count, 3), lengths, axis=0)
+    cols[:, 3] = ramp * alpha
+    return points.astype(np.float32), cols, pairs
+
+
 def trail_segments(rel_points, parent_world, current_rel, camera, colour, alpha=TRAIL_ALPHA):
     return batch_segments([(rel_points, parent_world, current_rel, colour)], camera, alpha)
 
@@ -180,33 +260,60 @@ class LineRenderer:
         self.ctx = ctx
         self.program = ctx.program(vertex_shader=LINE_VERTEX_SHADER, fragment_shader=LINE_FRAGMENT_SHADER)
         self.capacity = 0
+        self.index_capacity = 0
         self.vbo = None
+        self.ibo = None
         self.vao = None
-        self._grow(4096)
+        self.indexed = None
+        self.index_source = None
+        self._grow(4096, 4096)
         log.info("line renderer ready")
 
-    def _grow(self, vertices):
-        if vertices <= self.capacity:
+    def _grow(self, vertices, indices=0):
+        more_vertices = vertices > self.capacity
+        more_indices = indices > self.index_capacity
+        if not (more_vertices or more_indices):
             return
-        size = max(vertices, self.capacity * 2, 4096)
-        if self.vao is not None:
-            self.vao.release()
-        if self.vbo is not None:
-            self.vbo.release()
-        self.vbo = self.ctx.buffer(reserve=size * 7 * 4, dynamic=True)
-        self.vao = self.ctx.vertex_array(self.program, [(self.vbo, "3f 4f", "in_pos", "in_col")])
-        self.capacity = size
-        log.debug("line buffer grown to %d vertices", size)
+        for vao in (self.vao, self.indexed):
+            if vao is not None:
+                vao.release()
+        if more_vertices:
+            size = max(vertices, self.capacity * 2, 4096)
+            if self.vbo is not None:
+                self.vbo.release()
+            self.vbo = self.ctx.buffer(reserve=size * 7 * 4, dynamic=True)
+            self.capacity = size
+            log.debug("line buffer grown to %d vertices", size)
+        if more_indices:
+            size = max(indices, self.index_capacity * 2, 4096)
+            if self.ibo is not None:
+                self.ibo.release()
+            self.ibo = self.ctx.buffer(reserve=size * 4, dynamic=True)
+            self.index_capacity = size
+            self.index_source = None
+            log.debug("line index buffer grown to %d indices", size)
+        layout = [(self.vbo, "3f 4f", "in_pos", "in_col")]
+        self.vao = self.ctx.vertex_array(self.program, layout)
+        self.indexed = self.ctx.vertex_array(self.program, layout, index_buffer=self.ibo, index_element_size=4)
 
-    def draw(self, vp_relative, verts, cols, mode="lines", depth_test=True):
+    def draw(self, vp_relative, verts, cols, mode="lines", depth_test=True, index=None):
         verts = np.asarray(verts, dtype=np.float32).reshape(-1, 3)
         cols = np.asarray(cols, dtype=np.float32).reshape(-1, 4)
         n = len(verts)
-        if n == 0:
+        if n == 0 or (index is not None and len(index) == 0):
             return
-        self._grow(n)
-        data = np.hstack([verts, cols]).astype(np.float32)
-        self.vbo.write(data.tobytes())
+        if index is not None and not (isinstance(index, np.ndarray) and index.dtype == np.uint32):
+            index = np.asarray(index, dtype=np.uint32)
+        self._grow(n, 0 if index is None else len(index))
+        data = np.empty((n, 7), dtype=np.float32)
+        data[:, :3] = verts
+        data[:, 3:] = cols
+        self.vbo.write(data)
+        if index is not None and index is not self.index_source:
+            if int(index.max()) >= n:
+                raise ValueError(f"line index {int(index.max())} points past the {n} vertices given")
+            self.ibo.write(index)
+            self.index_source = index
         self.program["u_vp"].write(np.asarray(vp_relative, dtype=np.float32).T.tobytes())
         mgl = self.moderngl
         self.ctx.enable(mgl.BLEND)
@@ -219,14 +326,15 @@ class LineRenderer:
         mask = fbo.depth_mask
         fbo.depth_mask = False
         try:
-            self.vao.render(mgl.LINES if mode == "lines" else mgl.TRIANGLES, vertices=n)
+            vao, count = (self.vao, n) if index is None else (self.indexed, len(index))
+            vao.render(mgl.LINES if mode == "lines" else mgl.TRIANGLES, vertices=count)
         finally:
             fbo.depth_mask = mask
             self.ctx.disable(mgl.BLEND)
             self.ctx.enable(mgl.DEPTH_TEST)
 
     def release(self):
-        for obj in (self.vao, self.vbo, self.program):
+        for obj in (self.vao, self.indexed, self.vbo, self.ibo, self.program):
             if obj is not None:
                 obj.release()
         log.info("line renderer released")

@@ -15,15 +15,17 @@ log = logging.getLogger(__name__)
 MAX_RING_BANDS = 8
 MAX_TEXTURE_WIDTH = 2048
 MAX_MESH_TRIANGLES = 400000
+MAX_SPOTS = 24
 
 VERTEX_SHADER = """
 #version 330
 uniform mat4 model; uniform mat4 view; uniform mat4 proj;
 in vec3 in_pos; in vec3 in_nrm; in vec2 in_uv;
-out vec3 v_pos; out vec3 v_nrm; out vec2 v_uv;
+out vec3 v_pos; out vec3 v_nrm; out vec2 v_uv; out vec3 v_obj;
 void main(){
     vec4 w = model * vec4(in_pos, 1.0);
     v_pos = w.xyz;
+    v_obj = in_pos;
     v_nrm = transpose(inverse(mat3(model))) * in_nrm;
     v_uv = in_uv;
     gl_Position = proj * view * w;
@@ -31,7 +33,9 @@ void main(){
 
 FRAGMENT_SHADER = """
 #version 330
-in vec3 v_pos; in vec3 v_nrm; in vec2 v_uv;
+in vec3 v_pos; in vec3 v_nrm; in vec2 v_uv; in vec3 v_obj;
+uniform int star_fx; uniform float fx_time; uniform vec3 eye_pos; uniform vec3 light_pos2; uniform int light_count;
+uniform int spot_count; uniform vec4 spots[MAX_SPOTS]; uniform vec4 flare; uniform float edge_fade;
 uniform sampler2D tex; uniform int use_tex; uniform vec3 color;
 uniform int gamma; uniform int unlit; uniform int two_sided; uniform float emit; uniform float alpha; uniform float gain;
 uniform vec3 light_pos; uniform float exposure; uniform int falloff; uniform float night;
@@ -66,26 +70,114 @@ float sphere_shadow(vec3 p, vec3 l){
     return (t1 > 0.0 && t0 < 1.0) ? 0.0 : 1.0;
 }
 
+float hash3(vec3 p){
+    return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+}
+
+float vnoise(vec3 x){
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = mix(hash3(i), hash3(i + vec3(1.0, 0.0, 0.0)), f.x);
+    float b = mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), f.x);
+    float c = mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), f.x);
+    float d = mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), f.x);
+    return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
+}
+
+vec3 hash33(vec3 p){
+    p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6)));
+    return fract(sin(p) * 43758.5453);
+}
+
+vec2 granules(vec3 x, float t){
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    float d1 = 8.0;
+    float d2 = 8.0;
+    for (int k = 0; k < 27; k++){
+        vec3 o = vec3(float(k % 3), float((k / 3) % 3), float(k / 9)) - 1.0;
+        vec3 h = hash33(i + o);
+        vec3 q = o + 0.5 + 0.36 * sin(t * (0.25 + 0.35 * h) + 6.2832 * h) - f;
+        float d = dot(q, q);
+        if (d < d1){ d2 = d1; d1 = d; } else if (d < d2){ d2 = d; }
+    }
+    return sqrt(vec2(d1, d2));
+}
+
+vec3 sun_palette(float v){
+    vec3 dark = vec3(0.30, 0.04, 0.0);
+    vec3 mid = vec3(0.92, 0.36, 0.03);
+    vec3 bright = vec3(1.0, 0.80, 0.34);
+    return v < 0.5 ? mix(dark, mid, v * 2.0) : mix(mid, bright, v * 2.0 - 1.0);
+}
+
+vec3 live_surface(vec3 p, float mu){
+    float t = fx_time;
+    vec3 drift = vec3(0.021, 0.017, -0.013) * t;
+    vec3 warp = vec3(vnoise(p * 5.0 + drift), vnoise(p * 5.0 + drift + 17.3), vnoise(p * 5.0 - drift + 31.7)) - 0.5;
+    vec3 x = p * 46.0 + 1.2 * warp;
+    float detail = clamp(1.6 - 2.0 * length(fwidth(x)), 0.0, 1.0);
+    vec2 g = granules(x, t);
+    float cell = mix(smoothstep(0.0, 0.5, g.y - g.x), 1.0 - smoothstep(0.0, 0.8, g.x), 0.45);
+    vec2 g2 = granules(x * 2.3 + 11.7, 1.4 * t);
+    float fine = smoothstep(0.0, 0.5, g2.y - g2.x);
+    float granule = mix(0.62, 0.34 + 0.52 * cell + 0.14 * fine, detail);
+    vec2 s = granules(p * 8.0 + 0.5 * warp, 0.15 * t);
+    float network = 0.86 + 0.14 * smoothstep(0.0, 0.35, s.y - s.x);
+    float patches = 0.92 + 0.16 * vnoise(p * 3.0 + 0.5 * drift);
+    float v = granule * network * patches * (0.22 + 0.78 * pow(mu, 0.6));
+    float shade = 1.0;
+    for (int i = 0; i < spot_count; i++){
+        float a = acos(clamp(dot(p, spots[i].xyz), -1.0, 1.0));
+        float r = spots[i].w;
+        float rough = 0.85 + 0.3 * vnoise(p * 60.0 + float(i) * 7.1);
+        float penumbra = 1.0 - smoothstep(0.55 * r, r * rough, a);
+        float umbra = 1.0 - smoothstep(0.25 * r, 0.45 * r, a);
+        shade = min(shade, 1.0 - 0.5 * penumbra - 0.42 * umbra);
+    }
+    vec3 c = sun_palette(clamp(v * shade, 0.0, 1.0)) * (0.2 + 0.8 * shade);
+    if (flare.w > 0.0){
+        float a = acos(clamp(dot(p, flare.xyz), -1.0, 1.0));
+        float core = exp(-pow(a / 0.07, 2.0));
+        float halo = exp(-pow(a / 0.30, 2.0));
+        c += flare.w * (vec3(1.0, 0.97, 0.92) * 5.0 * core + vec3(1.0, 0.78, 0.45) * 1.4 * halo);
+    }
+    return c;
+}
+
+float light_from(vec3 lp, vec3 N){
+    vec3 L = lp - v_pos;
+    float d2 = dot(L, L);
+    L *= inversesqrt(d2);
+    float nl = two_sided == 1 ? abs(dot(N, L)) : max(dot(N, L), 0.0);
+    float irradiance = falloff == 1 ? exposure / d2 : 1.0;
+    return nl * irradiance * ring_transmission(v_pos, lp) * sphere_shadow(v_pos, lp);
+}
+
 void main(){
     vec3 N = normalize(v_nrm);
     if (!gl_FrontFacing) N = -N;
     vec4 texel = use_tex == 1 ? texture(tex, v_uv) : vec4(color, 1.0);
     vec3 base = gain * (gamma == 1 ? pow(texel.rgb, vec3(2.2)) : texel.rgb);
     vec3 c;
-    if (unlit == 1) c = base * emit;
+    if (unlit == 1 && star_fx == 1){
+        float mu = clamp(dot(N, normalize(eye_pos - v_pos)), 0.0, 1.0);
+        c = vec3(1.0) - exp(-1.8 * live_surface(normalize(v_obj), mu) * emit);
+    }
+    else if (unlit == 1) c = base * emit;
     else {
-        vec3 L = light_pos - v_pos;
-        float d2 = dot(L, L);
-        L *= inversesqrt(d2);
-        float nl = two_sided == 1 ? abs(dot(N, L)) : max(dot(N, L), 0.0);
-        float irradiance = falloff == 1 ? exposure / d2 : 1.0;
-        float lit = nl * irradiance * ring_transmission(v_pos, light_pos) * sphere_shadow(v_pos, light_pos);
+        float lit = 0.0;
+        if (light_count > 0) lit += light_from(light_pos, N);
+        if (light_count > 1) lit += light_from(light_pos2, N);
         c = base * (night + lit);
     }
     c = clamp(c, 0.0, 1.0);
     if (gamma == 1) c = pow(c, vec3(1.0 / 2.2));
-    frag = vec4(c, texel.a * alpha);
-}"""
+    float a = texel.a * alpha;
+    if (edge_fade > 0.0) a *= 1.0 - smoothstep(1.0 - edge_fade, 1.0, v_uv.y);
+    frag = vec4(c, a);
+}""".replace("MAX_SPOTS", str(MAX_SPOTS))
 
 
 def textured_sphere(nlat=64, nlon=128):
@@ -98,6 +190,19 @@ def textured_sphere(nlat=64, nlon=128):
     a = (i * (nlon + 1) + j).ravel()
     b = a + nlon + 1
     triangles = np.concatenate([np.stack([a, a + 1, b], 1), np.stack([a + 1, b + 1, b], 1)])
+    return positions, positions.copy(), uv, triangles
+
+
+def cap_mesh(half_angle, rings=24, segments=72):
+    polar = np.linspace(0.0, half_angle, rings + 1)
+    turn = np.linspace(0.0, 2.0 * np.pi, segments + 1)
+    p, a = np.meshgrid(polar, turn, indexing="ij")
+    positions = np.stack([np.sin(p) * np.cos(a), np.cos(p), np.sin(p) * np.sin(a)], -1).reshape(-1, 3)
+    uv = np.stack([a / (2.0 * np.pi), p / max(half_angle, 1e-9)], -1).reshape(-1, 2)
+    i, j = np.meshgrid(np.arange(rings), np.arange(segments), indexing="ij")
+    first = (i * (segments + 1) + j).ravel()
+    below = first + segments + 1
+    triangles = np.concatenate([np.stack([first, first + 1, below], 1), np.stack([first + 1, below + 1, below], 1)])
     return positions, positions.copy(), uv, triangles
 
 
@@ -282,6 +387,10 @@ def load_glb(path):
 
 def glb_image(doc, binary, material):
     texture = material.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+    slot = "base colour"
+    if texture is None:
+        texture = material.get("emissiveTexture")
+        slot = "emissive"
     if texture is None:
         return None
     source = doc["textures"][texture["index"]]["source"]
@@ -291,6 +400,7 @@ def glb_image(doc, binary, material):
     view = doc["bufferViews"][picture["bufferView"]]
     start = view.get("byteOffset", 0)
     image = Image.open(io.BytesIO(binary[start:start + view["byteLength"]])).convert("RGB")
+    log.info("GLB image %s: the %s texture, %dx%d", picture.get("name", source), slot, image.width, image.height)
     if image.width > MAX_TEXTURE_WIDTH:
         image = image.resize((MAX_TEXTURE_WIDTH, max(1, round(image.height * MAX_TEXTURE_WIDTH / image.width))),
                              Image.LANCZOS)
@@ -303,7 +413,9 @@ class Textured:
         self.prog = ctx.program(vertex_shader=VERTEX_SHADER, fragment_shader=FRAGMENT_SHADER)
         setu(self.prog, tex=0, use_tex=0, color=(0.8, 0.8, 0.8), gamma=1, unlit=0, two_sided=0, emit=1.0,
              alpha=1.0, gain=1.0, exposure=1.0, falloff=1, night=0.0, ring_count=0, shadow_sphere=0, light_pos=(0.0, 0.0, 0.0))
-        log.info("texture program compiled, up to %d ring bands per planet", MAX_RING_BANDS)
+        setu(self.prog, star_fx=0, fx_time=0.0, eye_pos=(0.0, 0.0, 0.0), light_pos2=(0.0, 0.0, 0.0), light_count=1, spot_count=0, spots=np.zeros((MAX_SPOTS, 4)), flare=(0.0, 0.0, 0.0, 0.0),
+             edge_fade=0.0)
+        log.info("texture program compiled, up to %d ring bands per planet and %d sunspots", MAX_RING_BANDS, MAX_SPOTS)
 
     def mesh(self, mesh):
         return TexturedMesh(self.ctx, self.prog, mesh)

@@ -59,6 +59,8 @@ class Physics:
         self.pos = np.array([np.asarray(s[0], dtype=np.float64).reshape(3) for s in states]).reshape(-1, 3)
         self.vel = np.array([np.asarray(s[1], dtype=np.float64).reshape(3) for s in states]).reshape(-1, 3)
         self.rails = np.zeros(len(records), dtype=bool)
+        self.adrift = {}
+        self._acc_cache = None
         self._rebuild()
         log.info("physics ready: %d bodies, %d massive, max sub-step %g s, at most %d sub-steps per frame, rails %s",
                  len(self.names), int(np.count_nonzero(self.gm)), self.max_substep, self.max_substeps,
@@ -106,16 +108,28 @@ class Physics:
 
     def _gm_effective(self):
         gm = self.gm.copy()
-        for i in np.nonzero(self.rails)[0]:
-            if gm[i] == 0.0:
-                continue
-            p = self.parent[i]
-            while p >= 0 and self.rails[p]:
-                p = self.parent[p]
-            if p >= 0:
-                gm[p] += gm[i]
-            gm[i] = 0.0
+        moved = np.nonzero(self.rails & (self.gm != 0.0))[0]
+        if len(moved) == 0:
+            return gm
+        target = self.parent[moved]
+        while True:
+            up = (target >= 0) & self.rails[np.maximum(target, 0)]
+            if not up.any():
+                break
+            target = np.where(up, self.parent[np.maximum(target, 0)], target)
+        keep = target >= 0
+        np.add.at(gm, target[keep], self.gm[moved[keep]])
+        gm[moved] = 0.0
         return gm
+
+    def _start_accel(self, gm, free):
+        cache, self._acc_cache = self._acc_cache, None
+        if cache is not None:
+            acc, old_gm, old_free, old_pos = cache
+            if (len(old_free) == len(free) and np.array_equal(old_free, free) and np.array_equal(old_gm, gm)
+                    and np.array_equal(old_pos, self.pos[free])):
+                return acc
+        return self._relative_accel(gm)
 
     def _accel(self, world, gm):
         src = np.nonzero(gm > 0.0)[0]
@@ -171,6 +185,43 @@ class Physics:
             if off:
                 log.info("back to N-body (sub-step %.0f s): %s", abs(h), ", ".join(off))
 
+    def _relative_to(self, i, stop):
+        r = np.zeros(3)
+        v = np.zeros(3)
+        while i != stop:
+            r += self.pos[i]
+            v += self.vel[i]
+            i = int(self.parent[i])
+        return r, v
+
+    def _escaped(self):
+        railed = np.nonzero(self.rails)[0]
+        out = []
+        if len(railed):
+            loose = railed[~np.isfinite(kepler.period(self.pos[railed], self.vel[railed], self._two_body_mu(railed)))]
+            for i in sorted((int(j) for j in loose), key=lambda j: self.depth[j]):
+                centre = int(self.parent[i])
+                if self.parent[centre] < 0:
+                    continue
+                while self.parent[centre] >= 0:
+                    centre = int(self.parent[centre])
+                    r, v = self._relative_to(i, centre)
+                    mu = float(self.gm[centre] + self.gm[i])
+                    if mu > 0.0 and np.isfinite(kepler.period(r, v, mu)[0]):
+                        break
+                out.append((i, centre, r, v, mu))
+        now = {self.names[i]: self.names[centre] for i, centre, _, _, _ in out}
+        if now != self.adrift:
+            for name in sorted(now):
+                if self.adrift.get(name) != now[name]:
+                    log.info("%s is not bound to its parent any more: while its parent is on rails it follows its "
+                             "two-body orbit around %s", name, now[name])
+            for name in sorted(set(self.adrift) - set(now)):
+                if name in self.names:
+                    log.info("%s is back to its usual motion", name)
+            self.adrift = now
+        return out
+
     def substeps_for(self, dt):
         steps = max(1, math.ceil(abs(dt) / self.max_substep))
         return min(steps, self.max_substeps)
@@ -185,18 +236,34 @@ class Physics:
             steps = self.substeps_for(dt)
             h = dt / steps
             self._update_rails(h)
+            escaped = self._escaped()
             free = ~self.rails
             gm = self._gm_effective()
-            acc = self._relative_accel(gm)
+            acc = self._start_accel(gm, free)
             for _ in range(steps):
                 self.vel[free] += 0.5 * h * acc[free]
                 self.pos[free] += h * self.vel[free]
                 acc = self._relative_accel(gm)
                 self.vel[free] += 0.5 * h * acc[free]
+            self._acc_cache = (acc, gm, free.copy(), self.pos[free].copy())
             railed = np.nonzero(self.rails)[0]
+            if escaped:
+                railed = np.setdiff1d(railed, [item[0] for item in escaped])
             if len(railed):
                 self.pos[railed], self.vel[railed] = kepler.propagate(
                     self.pos[railed], self.vel[railed], self._two_body_mu(railed), dt)
+            if escaped:
+                r = np.array([item[2] for item in escaped])
+                v = np.array([item[3] for item in escaped])
+                mu = np.array([item[4] for item in escaped])
+                pulled = mu > 0.0
+                if np.any(pulled):
+                    r[pulled], v[pulled] = kepler.propagate(r[pulled], v[pulled], mu[pulled], dt)
+                r[~pulled] += v[~pulled] * dt
+                for k, (i, centre, _, _, _) in enumerate(escaped):
+                    back_r, back_v = self._relative_to(int(self.parent[i]), centre)
+                    self.pos[i] = r[k] - back_r
+                    self.vel[i] = v[k] - back_v
             self.time += dt
         except Exception:
             log.exception("advance(%r) failed", dt)
@@ -261,13 +328,11 @@ class Physics:
     def pulls_on(self, i):
         i = int(i)
         world = self._world(self.pos)
-        out = []
-        for j in np.nonzero(self.gm > 0.0)[0]:
-            if j == i:
-                continue
-            d = world[j] - world[i]
-            out.append((int(j), self.gm[j] * d / np.linalg.norm(d) ** 3))
-        return out
+        src = np.nonzero(self.gm > 0.0)[0]
+        src = src[src != i]
+        d = world[src] - world[i]
+        pulls = self.gm[src][:, None] * d / (np.sqrt(np.einsum("ij,ij->i", d, d)) ** 3)[:, None]
+        return [(int(j), pull) for j, pull in zip(src, pulls)]
 
     def energy(self):
         world = self._world(self.pos)

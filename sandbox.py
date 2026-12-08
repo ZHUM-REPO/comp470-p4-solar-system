@@ -19,6 +19,8 @@ AU_KM = 149597870.7
 AU_KM_SOURCE = "IAU 2012 Resolution B2, 1 au = 149 597 870 700 m exactly, read 2026-12-05"
 DAY_S = 86400.0
 JULIAN_YEAR_S = 365.25 * DAY_S
+WEEK_S = 7.0 * DAY_S
+MONTH_S = JULIAN_YEAR_S / 12.0
 TIME_UNITS_SOURCE = "JPL SSD Astrodynamic Parameters (day = 86400 s, Julian year = 365.25 d), read 2026-12-05"
 
 PULLS_ARE_KM_S2 = True
@@ -34,37 +36,66 @@ FIELDS = {
     "colour": "colour",
 }
 
-KIND_RANK = {"star": 3, "planet": 2, "asteroid": 1, "moon": 0}
+KIND_RANK = {"star": 3, "black hole": 3, "planet": 2, "asteroid": 1, "moon": 0}
+ALWAYS_LABELLED = ("star", "black hole", "planet", "asteroid")
 
-SPEEDS = [
-    (1.0, "1 s"),
-    (60.0, "1 min"),
-    (600.0, "10 min"),
-    (3600.0, "1 h"),
-    (6 * 3600.0, "6 h"),
-    (DAY_S, "1 day"),
-    (7 * DAY_S, "1 week"),
-    (30 * DAY_S, "30 days"),
-    (JULIAN_YEAR_S, "1 year"),
-    (10 * JULIAN_YEAR_S, "10 years"),
+SPEED_UNITS = [
+    (1.0, "s", "s", (1, 2, 5, 10, 30)),
+    (60.0, "min", "min", (1, 2, 5, 10, 30)),
+    (3600.0, "h", "h", (1, 2, 5, 10)),
+    (DAY_S, "day", "days", (1, 2, 5)),
+    (WEEK_S, "week", "weeks", (1, 2)),
+    (MONTH_S, "month", "months", (1, 2, 5)),
+    (JULIAN_YEAR_S, "year", "years", (1, 2, 5, 10)),
 ]
-DEFAULT_SPEED = 5
+SPEEDS = [(count * unit_s, f"{count} {one if count == 1 else many}")
+          for unit_s, one, many, counts in SPEED_UNITS for count in counts]
+DEFAULT_SPEED = next(i for i, (_, label) in enumerate(SPEEDS) if label == "1 day")
 MAX_REAL_DT = 0.1
 
 MASS_STEP = 10.0
 MASS_RATIO_LIMIT = 1e12
+STAR_START_AU = 150.0
+STAR_OFFSET_AU = 20.0
+STAR_SPEED_KM_S = 25.0
+NEW_PLANET_ORBIT_AU = 3.0
+PRESET_SPACING_DEG = 137.50776
+PRESET_CLEARANCE_KM = 1e6
+PRESET_TRIES = 64
+PRESET_SOURCE = "scenario choices for the sandbox, not measurements; GM, radius and rotation are copied from the loaded template record"
+
+PRESETS = {
+    "star": {"label": "Sun-mass star passing through", "template": "Sun", "name": "Visitor star", "kind": "star",
+             "colour": (1.0, 0.55, 0.35)},
+    "jupiter": {"label": "Jupiter-mass planet at 3 AU", "template": "Jupiter", "name": "Jupiter-mass planet",
+                "kind": "planet", "colour": (0.55, 0.85, 1.0)},
+}
 
 MAX_ARROWS = 10
 MAX_LISTED_PULLS = 8
 ARROW_DECADES = 10.0
 ARROW_FLOOR = 0.06
-ARROW_FRACTION = 0.3
-ARROW_WIDTH = 0.012
+ARROW_SHOW_PX = 16.0
+ARROW_FULL_PX = 40.0
+ARROW_RADII = 1.0
+ARROW_MIN_PX = 20.0
+ARROW_MAX_FRACTION = 0.12
+ARROW_WIDTH_PX = 1.2
+ARROW_ALPHA = 0.55
+ARROW_UNSIZED_FRACTION = 0.005
+ARROW_UNSIZED_MIN_KM = 250.0
+DEFAULT_FOV_DEG = 50.0
 PICK_RADIUS_PX = 14.0
 CLICK_SLOP_PX = 4.0
 MAX_SIBLING_LABELS = 12
 MAX_CHILD_LABELS = 12
 MESSAGE_SECONDS = 4.0
+LABEL_OFFSET_PX = 8.0
+LABEL_CHAR_PX = 9.0
+LABEL_LINE_PX = 18.0
+LABEL_COLOUR = (0.86, 0.89, 0.94)
+LABEL_ALPHA = 0.6
+LABEL_SELECTED_ALPHA = 0.9
 CONSOLE_PERIOD_S = 2.0
 FAST_STEP = 0.35
 
@@ -74,33 +105,38 @@ KEYS = {
     "pause": [glfw.KEY_SPACE],
     "faster": [glfw.KEY_PERIOD, glfw.KEY_EQUAL, glfw.KEY_KP_ADD],
     "slower": [glfw.KEY_COMMA, glfw.KEY_MINUS, glfw.KEY_KP_SUBTRACT],
-    "reverse": [glfw.KEY_R],
     "next": [glfw.KEY_TAB],
     "parent": [glfw.KEY_BACKSPACE],
     "root": [glfw.KEY_HOME],
     "mass": [glfw.KEY_M],
     "delete": [glfw.KEY_DELETE, glfw.KEY_X],
     "trails": [glfw.KEY_T],
-    "arrows": [glfw.KEY_A],
+    "arrows": [glfw.KEY_V],
     "panel": [glfw.KEY_I],
     "help": [glfw.KEY_H],
 }
 
 HELP = [
-    ("Left click", "select the nearest body (dot) on screen"),
+    ("Left click", "select the nearest body on screen; the camera stays and turns to it"),
     ("Tab / Shift+Tab", "select next / previous body"),
     ("Backspace", "select the parent of the selected body"),
     ("Home", "select the Sun"),
     ("Space", "pause / resume time"),
     (". or + / , or -", "time faster / slower"),
-    ("R", "reverse time"),
     ("M / Shift+M", "multiply / divide the selected mass by 10"),
     ("Delete or X", "delete the selected body"),
     ("T", "trails: off / selected system / all bodies"),
-    ("A", "gravity arrows on / off"),
+    ("V", "gravity arrows on / off (they show once you zoom in)"),
     ("I", "info panel on / off"),
     ("H", "show / hide this list"),
 ]
+
+
+def speed_index(label):
+    for i, (_, name) in enumerate(SPEEDS):
+        if name == label:
+            return i
+    raise ValueError(f"no time speed called {label!r}")
 
 
 def field(record, key, default=None):
@@ -170,7 +206,7 @@ def normalize_rails(raw, n):
         mask[:min(n, len(raw))] = raw[:n]
         return mask
     items = list(raw)
-    if items and all(isinstance(x, (bool, np.bool_)) for x in items):
+    if items and {type(x) for x in items} <= {bool, np.bool_}:
         mask[:min(n, len(items))] = items[:n]
         return mask
     for j in items:
@@ -251,7 +287,7 @@ def arrow_length_factors(magnitudes, decades=ARROW_DECADES, floor=ARROW_FLOOR):
     return np.clip(1.0 - (top - np.log10(m)) / decades, floor, 1.0)
 
 
-def arrow_mesh(origin, directions, lengths, width, colours, view_dir):
+def arrow_mesh(origin, directions, lengths, width, colours, view_dir, alpha=ARROW_ALPHA):
     verts = []
     cols = []
     origin = np.asarray(origin, dtype=np.float64)
@@ -271,7 +307,7 @@ def arrow_mesh(origin, directions, lengths, width, colours, view_dir):
         hw = width * 2.8
         a, b, c, d = s0 + p * w, s0 - p * w, s1 - p * w, s1 + p * w
         verts.extend([a, b, c, a, c, d, s1 + p * hw, s1 - p * hw, tip])
-        cols.extend([(colour[0], colour[1], colour[2], 0.95)] * 9)
+        cols.extend([(colour[0], colour[1], colour[2], alpha)] * 9)
     if not verts:
         return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 4), dtype=np.float32)
     return np.asarray(verts, dtype=np.float32), np.asarray(cols, dtype=np.float32)
@@ -327,20 +363,22 @@ class TimeControl:
         self.direction = -self.direction
         log.info("time direction %s", "forwards" if self.direction > 0 else "backwards")
 
-    def date_text(self):
+    def date_text(self, seconds=False):
         try:
-            return (self.start + timedelta(seconds=self.t)).strftime("%Y-%m-%d %H:%M TDB")
+            return (self.start + timedelta(seconds=self.t)).strftime("%Y-%m-%d %H:%M:%S TDB" if seconds
+                                                                     else "%Y-%m-%d %H:%M TDB")
         except OverflowError:
             return f"start {self.t / JULIAN_YEAR_S:+.1f} yr"
 
+    def rate_text(self):
+        rate, label = SPEEDS[self.speed_index]
+        sign = "−" if self.direction < 0 else ""
+        return f"{sign}{label}/s (×{sign}{rate:,.0f})"
+
     def speed_text(self):
-        label = SPEEDS[self.speed_index][1]
-        sign = "−" if self.direction < 0 else "+"
-        text = f"{sign}{label}/s"
-        if self.direction < 0:
-            text += " reverse"
+        text = self.rate_text()
         if self.paused:
-            text = f"paused ({text})"
+            text = f"paused, {text}"
         return text
 
 
@@ -348,6 +386,7 @@ class Sandbox:
     def __init__(self, physics, records, start_epoch, on_change=None):
         self.physics = physics
         self.records = list(records)
+        self.loaded = {str(field(r, "name")): r for r in self.records}
         self.time = TimeControl(start_epoch)
         self.on_change = on_change
         self.selected = 0
@@ -358,6 +397,11 @@ class Sandbox:
         self.show_arrows = True
         self.show_panel = True
         self.show_help = False
+        self.drawn = None
+        self._covered = []
+        self.ui_scale = 1.0
+        self.arrows_waiting = False
+        self.ui_panels = False
         self.message = ""
         self.message_until = 0.0
         self.clock = 0.0
@@ -416,6 +460,10 @@ class Sandbox:
                 depth[k] = base
         self.levels = [np.nonzero(depth == d)[0] for d in range(depth.max() + 1)] if len(depth) else []
         self._pull_cache = {}
+        self._systems = {}
+        self._labelled = None
+        self._trail_rgb = np.array([np.asarray(c, dtype=np.float32)[:3] for c in self.colours],
+                                   dtype=np.float32).reshape(-1, 3)
 
     def root_index(self):
         roots = np.nonzero(self.parent_idx < 0)[0]
@@ -500,6 +548,14 @@ class Sandbox:
 
     def system_indices(self, i=None, labels=False):
         i = self.selected if i is None else i
+        key = (int(i), bool(labels))
+        found = self._systems.get(key)
+        if found is None:
+            found = self._system_indices(i, labels)
+            self._systems[key] = found
+        return list(found)
+
+    def _system_indices(self, i, labels):
         out = [i]
         p = int(self.parent_idx[i])
         out.extend(self.big_children[i] if labels else self.children[i])
@@ -558,20 +614,128 @@ class Sandbox:
         self.emit({"type": "removed", "index": i, "name": name, "parent": parent_name, "children": children})
         return True
 
+    def remove_index(self, i, why):
+        name = self.names[i]
+        p = int(self.parent_idx[i])
+        if p < 0:
+            log.warning("%s is the root and cannot be removed (%s)", name, why)
+            return False
+        parent_name = self.names[p]
+        keep = self.names[self.selected]
+        children = [self.names[c] for c in self.children[i]]
+        self.physics.remove_body(i)
+        for c in self.children[i]:
+            self.records[c] = clone_record(self.records[c], parent=parent_name)
+        del self.records[i]
+        self.trails.forget(name)
+        self.gm_override.pop(name, None)
+        self.deleted.append(name)
+        self._rebuild()
+        self._prev_local = None
+        self.speeds = np.full(len(self.records), np.nan)
+        self.refresh()
+        self.selected = self.index_of.get(keep, self.index_of[parent_name])
+        log.info("removed %s (%s); %d children now orbit %s", name, why, len(children), parent_name)
+        self.emit({"type": "removed", "index": i, "name": name, "parent": parent_name, "children": children})
+        return True
+
+    def set_body_gm(self, i, gm):
+        name = self.names[i]
+        self.physics.set_gm(i, gm)
+        published = number(self.records[i], "gm")
+        if published and abs(gm / published - 1.0) < 1e-9:
+            self.gm_override.pop(name, None)
+        else:
+            self.gm_override[name] = gm
+        self._pull_cache = {}
+        self.emit({"type": "gm", "index": i, "name": name, "gm": gm})
+
+    def change_body(self, i, why, **changes):
+        name = self.names[i]
+        self.records[i] = clone_record(self.records[i], **changes)
+        self._rebuild()
+        self._pull_cache = {}
+        log.info("%s changed (%s): %s", name, why, ", ".join(f"{k}={v}" for k, v in changes.items()))
+        self.emit({"type": "changed", "index": i, "name": name})
+
+    def unique_name(self, base):
+        if base not in self.index_of:
+            return base
+        k = 2
+        while f"{base} {k}" in self.index_of:
+            k += 1
+        return f"{base} {k}"
+
+    def preset_state(self, key, gm_parent, gm_new, turn=0):
+        if key == "star":
+            pos = np.array([-STAR_START_AU * AU_KM, STAR_OFFSET_AU * AU_KM, 0.0])
+            vel = np.array([STAR_SPEED_KM_S, 0.0, 0.0])
+        else:
+            r = NEW_PLANET_ORBIT_AU * AU_KM
+            v = math.sqrt((gm_parent + gm_new) / r)
+            pos = np.array([r, 0.0, 0.0])
+            vel = np.array([0.0, v, 0.0])
+        a = math.radians(PRESET_SPACING_DEG * turn)
+        c, s = math.cos(a), math.sin(a)
+        spin = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+        return ecliptic_to_world(spin @ pos), ecliptic_to_world(spin @ vel)
+
+    def clear_start(self, root, key, gm_parent, gm_new, base):
+        first = sum(1 for n in self.names if n == base or n.startswith(base + " "))
+        for turn in range(first, first + PRESET_TRIES):
+            state = self.preset_state(key, gm_parent, gm_new, turn)
+            where = self.world[root] + state[0]
+            gap = np.linalg.norm(self.world - where, axis=1)
+            if len(gap) == 0 or gap.min() > PRESET_CLEARANCE_KM:
+                return state
+        return None
+
+    def add_preset(self, key):
+        preset = PRESETS[key]
+        template = self.loaded.get(preset["template"])
+        if template is None:
+            self.say(f"cannot add: no {preset['template']} record to copy its mass and size from")
+            return False
+        gm_new = number(template, "gm")
+        if gm_new is None:
+            self.say(f"cannot add: {preset['template']} has no GM")
+            return False
+        root = self.root_index()
+        name = self.unique_name(preset["name"])
+        record = clone_record(template, name=name, kind=preset["kind"], parent=self.names[root],
+                              colour=preset["colour"])
+        state = self.clear_start(root, key, self.current_gm(root) or 0.0, gm_new, preset["name"])
+        if state is None:
+            self.say(f"cannot add: no free starting point for {preset['label']}")
+            return False
+        result = self.physics.add_body(record, state)
+        index = int(result) if isinstance(result, (int, np.integer)) else len(self.records)
+        self.records.insert(index, record)
+        self._rebuild()
+        self._prev_local = None
+        self.speeds = np.full(len(self.records), np.nan)
+        self.refresh()
+        self.select(index, "added")
+        log.info("added %s: %s (%s)", name, preset["label"], PRESET_SOURCE)
+        self.emit({"type": "added", "index": index, "name": name, "record": record, "state": state})
+        return True
+
     def gravity(self, i=None):
         i = self.selected if i is None else i
         if i in self._pull_cache:
             return self._pull_cache[i]
         gm = self.current_gm(i)
         mass = gm * 1e9 / G_SI if gm else None
+        items = [(j, vec) for j, vec in normalize_pulls(self.physics.pulls_on(i))
+                 if 0 <= j < len(self.records) and j != i]
         pulls = []
-        for j, vec in normalize_pulls(self.physics.pulls_on(i)):
-            if not (0 <= j < len(self.records)) or j == i:
-                continue
-            mag = float(np.linalg.norm(vec))
-            if mag <= 0.0:
-                continue
-            pulls.append(Pull(j, self.names[j], vec / mag, mag, mass * mag if mass else None, self.colours[j]))
+        if items:
+            vecs = np.array([vec for _, vec in items], dtype=np.float64).reshape(-1, 3)
+            mags = np.sqrt(np.einsum("ij,ij->i", vecs, vecs))
+            for (j, _), vec, mag in zip(items, vecs, mags):
+                if mag > 0.0:
+                    mag = float(mag)
+                    pulls.append(Pull(j, self.names[j], vec / mag, mag, mass * mag if mass else None, self.colours[j]))
         pulls.sort(key=lambda p: -p.accel)
         self._pull_cache[i] = pulls
         return pulls
@@ -634,9 +798,9 @@ class Sandbox:
             shown = ", ".join(nearby[:4]) + (f" +{len(nearby) - 4}" if len(nearby) > 4 else "")
             rails_line += f" (here: {shown})"
         lines = [
-            f"{self.time.date_text()}   time {self.time.speed_text()}",
+            None if self.ui_panels else f"{self.time.date_text()}   time {self.time.speed_text()}",
             rails_line,
-            f"trails: {TRAIL_MODES[self.trail_mode]}   arrows: {'on' if self.show_arrows else 'off'}   H: controls",
+            f"trails: {TRAIL_MODES[self.trail_mode]}   arrows: {self.arrows_text()}   H: controls",
         ]
         if self.message and self.clock < self.message_until:
             lines.append(self.message)
@@ -664,9 +828,6 @@ class Sandbox:
             self.time.faster()
         elif act == "slower":
             self.time.slower()
-        elif act == "reverse":
-            self.time.reverse()
-            self.say("time runs " + ("forwards" if self.time.direction > 0 else "backwards"))
         elif act == "next":
             self.select_step(-1 if shift else 1)
         elif act == "parent":
@@ -708,60 +869,119 @@ class Sandbox:
             return False
         return self.pick(self._to_framebuffer(cursor)) is not None
 
+    def drawn_mask(self):
+        drawn = self.drawn
+        if drawn is None or len(drawn) != len(self.names):
+            return np.ones(len(self.names), dtype=bool)
+        return np.asarray(drawn, dtype=bool)
+
     def pick(self, fb_xy):
         cam = camera_from_view(self.view)
         xy, front = project(self.world - cam, relative_vp(self.view, self.proj), *self.fb_size)
-        j = pick_index(fb_xy, xy, front, self.kinds)
+        j = pick_index(fb_xy, xy, front & self.drawn_mask(), self.kinds)
         if j is not None:
             self.select(j, "click")
         return j
 
     def trail_geometry(self, cam):
         if self.trail_mode == 0:
-            return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 4), dtype=np.float32)
-        idx = self.system_indices() if self.trail_mode == 1 else range(len(self.records))
-        entries = []
-        for i in idx:
-            p = int(self.parent_idx[i])
-            if p >= 0:
-                entries.append((self.trails.points_of(self.names[i]), self.world[p], self.local[i], self.colours[i]))
-        return trails.batch_segments(entries, cam)
+            idx = np.zeros(0, dtype=int)
+        else:
+            idx = np.asarray(self.system_indices() if self.trail_mode == 1 else range(len(self.records)), dtype=int)
+        idx = idx[self.parent_idx[idx] >= 0]
+        points = [self.trails.points_of(self.names[i]) for i in idx]
+        offsets = self.world[self.parent_idx[idx]] - np.asarray(cam, dtype=np.float64)
+        return trails.trail_points(points, offsets, self.local[idx], self._trail_rgb[idx])
+
+    def arrow_scale(self, i, dist):
+        radius = number(self.records[i], "radius_eq") or 0.0
+        if radius > 0.0:
+            effective = radius
+        else:
+            effective = max(ARROW_UNSIZED_FRACTION * float(np.linalg.norm(self.local[i])), ARROW_UNSIZED_MIN_KM)
+        if self.proj is not None:
+            focal = float(self.proj[1][1])
+        else:
+            focal = 1.0 / math.tan(math.radians(DEFAULT_FOV_DEG) / 2.0)
+        px_per_radian = 0.5 * max(self.fb_size[1], 1) * focal
+        return radius, effective / max(dist, 1e-300) * px_per_radian, px_per_radian
 
     def arrow_geometry(self, cam):
+        empty = np.zeros((0, 3), dtype=np.float32), np.zeros((0, 4), dtype=np.float32)
+        self.arrows_waiting = False
         i = self.selected
         pulls = self.gravity(i)[:MAX_ARROWS]
         if not pulls:
-            return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 4), dtype=np.float32)
+            return empty
         centre = self.world[i] - cam
         dist = float(np.linalg.norm(centre))
-        radius = number(self.records[i], "radius_eq") or 0.0
+        radius, radius_px, px_per_radian = self.arrow_scale(i, dist)
         if dist <= radius:
-            return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 4), dtype=np.float32)
-        longest = ARROW_FRACTION * max(dist - radius, 0.05 * dist)
+            return empty
+        scale = self.ui_scale
+        fade = (radius_px - ARROW_SHOW_PX * scale) / ((ARROW_FULL_PX - ARROW_SHOW_PX) * scale)
+        if fade <= 0.0:
+            self.arrows_waiting = True
+            return empty
+        km_per_px = (dist - radius) / px_per_radian
+        longest_px = min(max(ARROW_RADII * radius_px, ARROW_MIN_PX * scale), ARROW_MAX_FRACTION * self.fb_size[1])
+        longest, width = longest_px * km_per_px, ARROW_WIDTH_PX * scale * km_per_px
         factors = arrow_length_factors([p.accel for p in pulls])
-        dirs = [p.direction for p in pulls]
-        starts = centre
+        alpha = ARROW_ALPHA * min(fade, 1.0)
         verts, cols = [], []
-        for u, f, p in zip(dirs, factors, pulls):
-            v, c = arrow_mesh(starts + u * radius, [u], [longest * f], ARROW_WIDTH * longest, [p.colour], centre)
+        for pull, f in zip(pulls, factors):
+            u = pull.direction
+            v, c = arrow_mesh(centre + u * radius, [u], [longest * f], width, [pull.colour], centre, alpha)
             verts.append(v)
             cols.append(c)
         return np.vstack(verts), np.vstack(cols)
 
+    def arrows_text(self):
+        if not self.show_arrows:
+            return "off"
+        return "on, zoom in to see them" if self.arrows_waiting else "on"
+
+    def label_size(self, text):
+        atlas = getattr(self._hud, "atlas", None)
+        if atlas is not None:
+            return atlas.text_width(text) + 5.0, float(atlas.line_height)
+        return LABEL_CHAR_PX * len(text) + 5.0, LABEL_LINE_PX
+
     def labels(self, cam, vp):
+        drawn = self.drawn_mask()
         idx = self.system_indices(labels=True)
+        seen = set(idx)
+        if self._labelled is None:
+            self._labelled = sorted((j for j in range(len(self.names)) if self.kinds[j] in ALWAYS_LABELLED),
+                                    key=lambda j: (-KIND_RANK.get(self.kinds[j], 0), j))
+        idx += [j for j in self._labelled if j not in seen]
+        idx = [j for j in idx if drawn[j]]
+        if not idx:
+            return []
         xy, front = project(self.world[idx] - cam, vp, *self.fb_size)
-        out = []
+        out, placed, covered = [], [], []
         for k, j in enumerate(idx):
-            if front[k]:
-                name = ("▸ " + self.names[j]) if j == self.selected else self.names[j]
-                colour = (1.0, 1.0, 0.6) if j == self.selected else self.colours[j]
-                out.append((xy[k, 0] + 8.0, xy[k, 1] - 8.0, name, colour))
+            if not front[k]:
+                continue
+            name = ("▸ " + self.names[j]) if j == self.selected else self.names[j]
+            x, y = xy[k, 0] + LABEL_OFFSET_PX, xy[k, 1] - LABEL_OFFSET_PX
+            w, h = self.label_size(name)
+            box = (x - 2.0, y, x - 2.0 + w, y + h)
+            if any(box[0] < b[2] and b[0] < box[2] and box[1] < b[3] and b[1] < box[3] for b in placed):
+                covered.append(self.names[j])
+                continue
+            placed.append(box)
+            colour = LABEL_COLOUR + (LABEL_SELECTED_ALPHA if j == self.selected else LABEL_ALPHA,)
+            out.append((x, y, name, colour))
+        if covered != self._covered:
+            self._covered = covered
+            if covered:
+                log.debug("labels left out where they would overlap: %s", ", ".join(covered))
         return out
 
     def hud_blocks(self):
         blocks = []
-        if self.show_panel:
+        if self.show_panel and not self.ui_panels:
             blocks.append({"lines": self.info_lines(), "anchor": "tl", "colours": {0: (1.0, 1.0, 0.6, 1.0)}})
         blocks.append({"lines": self.status_lines(), "anchor": "bl"})
         if self.show_help:
@@ -770,7 +990,7 @@ class Sandbox:
         return blocks
 
     def console_fallback(self):
-        text = "\n".join(self.info_lines() + self.status_lines())
+        text = "\n".join(line for line in self.info_lines() + self.status_lines() if line is not None)
         if text != self._console_text and self.clock - self._console_at >= CONSOLE_PERIOD_S:
             print(text, flush=True)
             self._console_text = text
@@ -797,8 +1017,8 @@ class Sandbox:
                     self._hud = None
             cam = camera_from_view(self.view)
             vp = relative_vp(self.view, self.proj)
-            verts, cols = self.trail_geometry(cam)
-            self._lines.draw(vp, verts, cols, "lines")
+            verts, cols, pairs = self.trail_geometry(cam)
+            self._lines.draw(vp, verts, cols, "lines", index=pairs)
             if self.show_arrows:
                 verts, cols = self.arrow_geometry(cam)
                 self._lines.draw(vp, verts, cols, "triangles", depth_test=False)

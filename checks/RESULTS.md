@@ -1,16 +1,16 @@
 # Physics checks (Member 2: Yazan)
 
-Run 2026-12-06 04:15 UTC with `python -m checks.run_all` on Python 3.13.18, numpy 2.5.3. Inputs: `checks/check_data.json` (every value with its source and read date).
+Run 2026-12-08 11:34 UTC with `python -m checks.run_all` on Python 3.13.18, numpy 2.5.3. Inputs: `checks/check_data.json` (every value with its source and read date).
 
 | Check | Result | Time |
 |---|---|---|
 | Kepler solver | pass | 1 s |
-| Orbital periods | pass | 18 s |
-| Energy and time reversal | pass | 26 s |
+| Orbital periods | pass | 15 s |
+| Energy and time reversal | pass | 18 s |
 | Rails | pass | 0 s |
 | Interface | pass | 0 s |
 | Member 3's sandbox tests | pass | 0 s |
-| Speed | info / skipped | 1 s |
+| Speed | info / skipped | 0 s |
 
 ### Kepler solver
 
@@ -29,7 +29,7 @@ Positions on 2025-01-01 00:00:00 TDB from JPL's approximate elements, solved wit
 
 The errors are of the size JPL states for the approximate elements; a solver bug would give errors near the orbit's size (10⁷ to 10⁹ km). The check fails if any ratio exceeds 5. Uranus and Neptune sit above their nominal error because the fitted ellipses follow the planets' motion around the solar-system barycentre: measured from the barycentre their errors drop to about 0.2 and 0.5 of nominal.
 
-Self-test of `kepler.py`: 500 random ellipses (eccentricity up to 0.99999), elements → state → elements, and two-body propagation over up to ±10⁹ s against the analytic mean-anomaly solution: worst error 1.4e-09 of the semi-major axis. 500 random hyperbolas propagated forward and back: worst return error 2.1e-08 of the distance (pass).
+Self-test of `kepler.py`: 500 random ellipses (eccentricity up to 0.99999), elements → state → elements, and two-body propagation over up to ±10⁹ s against the analytic mean-anomaly solution: worst error 1.4e-09 of the semi-major axis. 500 random hyperbolas propagated forward and back: worst return error 2.7e-09 of the distance (pass).
 
 ### Orbital periods
 
@@ -61,7 +61,7 @@ Time reversal: run forward in frames of the given speed at 60 frames per second,
 |---|---|---|---|---|---|
 | 1 day/s | 1 year | 21915 | none | 1.99e-05 (Mercury) | yes |
 | 1 year/s | 10 years | 600 | none | 3.42e-04 (Mercury) | yes |
-| 10 years/s | 10 years | 60 | Mercury, Moon | 5.99e-02 (Mercury) | yes |
+| 10 years/s | 10 years | 60 | Mercury, Moon | 4.29e-04 (Mercury) | yes |
 
 Pass: every body back within 1 km. Leapfrog and the two-body ellipse are both time-reversible, so at a constant speed the only error left is floating-point rounding.
 
@@ -106,7 +106,7 @@ The physics interface used by ZZ and Member 3, checked call by call on the Sun, 
 
 ### Member 3's sandbox tests
 
-Member 3's `tests/test_sandbox.py` run with `physics.Physics` in place of their stand-in `dev/fake_physics.FakePhysics`: 32 of 32 passed.
+Member 3's `tests/test_sandbox.py` run with `physics.Physics` in place of their stand-in `dev/fake_physics.FakePhysics`: 49 of 49 passed.
 
 
 ### Speed
@@ -115,9 +115,9 @@ A test system of the Sun, 8 planets and the Moon plus 40 massive and 200 massles
 
 | Speed | Sub-steps per frame | Physics ms per frame | On rails |
 |---|---|---|---|
-| 1 day/s | 1 | 1.8 | 32 of 250 |
-| 30 days/s | 12 | 4.3 | 56 of 250 |
-| 1 year/s | 32 | 6.0 | 130 of 250 |
-| 10 years/s | 32 | 4.5 | 233 of 250 |
+| 1 day/s | 1 | 0.5 | 32 of 250 |
+| 30 days/s | 12 | 2.2 | 56 of 250 |
+| 1 year/s | 32 | 4.7 | 130 of 250 |
+| 10 years/s | 32 | 3.0 | 233 of 250 |
 
 The frame budget at 60 fps is 16.7 ms for everything, drawing included. Measured on the machine that ran the checks; these are information, not pass/fail.
