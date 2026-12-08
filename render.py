@@ -58,8 +58,7 @@ SHARP_PX = 300.0
 SHARP_KEEP = 2
 BLACK_HOLE_ICON = (0.62, 0.52, 0.95)
 BLACK_HOLE_SOURCE = blackhole.HORIZON_SOURCE
-HOLE_VIEW_MIN_RADII = 1.6
-HOLE_VIEW_RADII = 12.0
+HOLE_VIEW_RADII = 16.0
 NO_SPOTS = np.zeros((MAX_SPOTS, 4))
 CME_COLOR = (0.62, 0.78, 1.0)
 CME_LAYERS = ((1.0, 1.0, 0.5), (0.985, 0.7, 0.4), (0.97, 0.4, 0.35))
@@ -225,8 +224,6 @@ class FocusCamera:
         return self.body.radius_eq
 
     def min_distance(self):
-        if self.body is not None and self.body.kind == "black hole":
-            return HOLE_VIEW_MIN_RADII * self.radius()
         return 1.2 * self.radius()
 
     def focus(self, body, distance_radii=None):
@@ -395,7 +392,6 @@ class Renderer:
         self.visible = np.zeros(0, dtype=bool)
         self.orbit_lines = None
         self.hole_marks = True
-        self.hole_view = blackhole.VIEWS[0]
         self.hole_labels = []
         self.glow_px = 0.0
         self.extras_failed = set()
@@ -551,7 +547,7 @@ class Renderer:
         distance = float(np.linalg.norm(rel))
         if distance <= hole.radius_eq:
             return None
-        bent = holeview.lens(self.hole_view, hole.radius_eq, distance)
+        bent = holeview.lens(hole.radius_eq, distance)
         if bent is None:
             return None
         return (np.asarray(view, dtype=float)[:3, :3] @ (rel / distance),) + bent
@@ -651,7 +647,7 @@ class Renderer:
         self.sharp.tick()
         for _, body, rel in spheres:
             distance = max(float(np.linalg.norm(rel - eye)), 1e-9)
-            self.draw_body(body, rel, t, exposure, px=body.radius_eq / distance * self.px_per_radian, distance=distance)
+            self.draw_body(body, rel, t, exposure, px=body.radius_eq / distance * self.px_per_radian)
             if self.demo_ready and body is camera.body:
                 self.textured.set(ring_count=0)
                 self.draw_mesh(self.sphere, translate(rel) @ scale(EARTH_CORE_RADIUS_KM), use_tex=0,
@@ -661,12 +657,10 @@ class Renderer:
                 self.draw_rings(body, rel)
         self.ctx.disable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
 
-    def draw_body(self, body, rel, t, exposure, fine=False, px=0.0, distance=None):
+    def draw_body(self, body, rel, t, exposure, fine=False, px=0.0):
         fine = fine or px > FINE_SPHERE_PX
         model = translate(rel) @ body.shape(t)
         if body.kind == "black hole":
-            if distance:
-                model = model @ scale(holeview.sphere_radius(self.hole_view, body.radius_eq, distance) / body.radius_eq)
             self.textured.set(star_fx=0, shadow_sphere=0, two_sided=0, alpha=1.0, ring_count=0)
             self.draw_mesh(self.sphere, model, use_tex=0, color=(0.0, 0.0, 0.0), unlit=1, emit=0.0, gain=1.0)
             return
@@ -900,7 +894,7 @@ class Renderer:
                 continue
             x = (0.5 + 0.5 * clip[0] / clip[3]) * width
             y = (0.5 - 0.5 * clip[1] / clip[3]) * height
-            placed.append((float(x), float(y + label.dy * self.ui_scale), label.text, label.colour, label.align))
+            placed.append((float(x), float(y), label.text, label.colour, label.align))
         return placed
 
     def draw_hole_marks(self, scene, origin, eye, view, size):
@@ -917,17 +911,15 @@ class Renderer:
             cam = np.asarray(origin, dtype=float) + eye
             self.ctx.disable(moderngl.CULL_FACE)
             for hole in holes:
-                marks = holeview.marks(self.hole_view, hole.world, hole.radius_eq, cam, self.px_per_radian,
-                                       self.ui_scale)
-                for (verts, cols), depth in ((marks.deep, True), (marks.flat, False)):
-                    if len(verts):
-                        self.lines.draw(vp, verts - cam, cols, "triangles", depth_test=depth)
+                marks = holeview.marks(hole.world, hole.radius_eq, cam, self.px_per_radian, self.ui_scale)
+                if len(marks.verts):
+                    self.lines.draw(vp, marks.verts - cam, marks.cols, "triangles", depth_test=False)
                 self.hole_labels.extend(self.place_labels(marks.labels, vp, cam, size))
             self.ctx.disable(moderngl.DEPTH_TEST)
         except Exception:
             self.extras_failed.add("hole marks")
             self.hole_labels = []
-            log.exception("the black hole's formula drawings failed; they are off from now on")
+            log.exception("the black hole's Einstein ring failed to draw; it is off from now on")
 
     def draw_orbit_lines(self, origin, eye, view):
         self.lines_drawn = 0

@@ -1,6 +1,5 @@
 import argparse
 import logging
-import math
 import platform
 import sys
 import time
@@ -17,7 +16,6 @@ from OpenGL import GL
 import assets
 import bodies
 import facts
-import hud
 import orbits
 import sandbox
 import blackhole
@@ -65,8 +63,7 @@ ENGINE_HELP = [
     ("L", "sunlight: inverse-square fall-off / flat"),
     ("O", "ring optical depth shown x1 / x100 / x10000"),
     ("F", "the Sun's live surface, spots and flares on / off"),
-    ("P", "orbit rings and black hole drawings on / off"),
-    ("B / Shift+B", "black hole formulas, one at a time: next / previous"),
+    ("P", "orbit rings and a black hole's Einstein ring on / off"),
     ("S", "small moons (no measured size): hidden / shown"),
     ("Z", "depth-precision demo on / off"),
     ("[ / ]", "demo near plane: halve / double"),
@@ -123,7 +120,6 @@ def log_versions():
 
 
 ENGINE_KEYS = {
-    "B": glfw.KEY_B,
     "F": glfw.KEY_F,
     "G": glfw.KEY_G,
     "L": glfw.KEY_L,
@@ -165,17 +161,6 @@ def crash_course(r, v, mu, radius, sim_dt, was_closing):
     soon = closing & (distance - radius < np.linalg.norm(v, axis=1) * sim_dt)
     passed = was_closing & ~closing
     return dives & (soon | passed), closing
-
-
-def duration_text(seconds):
-    seconds = max(float(seconds), 0.0)
-    if seconds < 60.0:
-        return f"{seconds:.1f} s"
-    if seconds < 3600.0:
-        return f"{int(seconds // 60)} min {int(seconds % 60):02d} s"
-    if seconds < 86400.0:
-        return f"{int(seconds // 3600)} h {int(seconds % 3600 // 60):02d} min"
-    return f"{seconds / 86400.0:,.1f} days"
 
 
 class Explorer:
@@ -230,9 +215,7 @@ class Explorer:
         self.activity = solar.Activity()
         self.events = deque()
         self.closing = None
-        self.hole_clock_lag = 0.0
-        self.hole_view = 0
-        self.hole_text_failed = set()
+        self.caption_failed = False
         self.event_until = 0.0
         self.event_text = None
         self.orbits = orbits.OrbitRings()
@@ -353,8 +336,6 @@ class Explorer:
             self.set_vsync(not self.vsync)
         elif name in SCENARIOS:
             self.run_scenario(name)
-        elif name in ("formula_next", "formula_prev"):
-            self.step_hole_view(1 if name == "formula_next" else -1)
         elif name == "restart":
             self.request_restart("Restart button")
         elif self.sandbox.on_key(key, glfw.PRESS, mods):
@@ -374,37 +355,8 @@ class Explorer:
                  "keeps its view" if self.camera.body is not None and self.camera.body.name == watched else
                  "moved to the selected body")
 
-    def hole_near_camera(self):
-        where = np.asarray(self.camera.origin(), dtype=float) + self.camera.eye()
-        best = None
-        for body in self.scene.bodies:
-            if body.kind == "black hole" and body.has_size:
-                distance = float(np.linalg.norm(np.asarray(body.world, dtype=float) - where))
-                if best is None or distance < best[1]:
-                    best = (body, distance)
-        return best
-
-    def tick_hole_clock(self, sim_dt):
-        near = self.hole_near_camera()
-        if near is None:
-            if self.hole_clock_lag:
-                log.info("no black hole now: the camera's clock lag (%.6g s) is cleared", self.hole_clock_lag)
-            self.hole_clock_lag = 0.0
-            return
-        hole, distance = near
-        self.hole_clock_lag += (1.0 - blackhole.clock_rate(hole.radius_eq, distance)) * sim_dt
-
-    def step_hole_view(self, step):
-        if self.hole_near_camera() is None:
-            log.info("formula key or button with no black hole in the scene")
-            self.sandbox.say("the formula views need a black hole: Scenarios, The Sun becomes a black hole")
-            return False
-        self.hole_view = (self.hole_view + step) % len(blackhole.VIEWS)
-        view = blackhole.VIEWS[self.hole_view]
-        log.info("black hole formula view: %s (%s)", holeview.TITLES[view], holeview.counter(view))
-        if self.ui.formula_rect is None or not self.sandbox.ui_panels:
-            self.sandbox.say(f"black hole formulas: {holeview.counter(view)}, {holeview.TITLES[view]}")
-        return True
+    def has_black_hole(self):
+        return any(body.kind == "black hole" and body.has_size for body in self.scene.bodies)
 
     def selected_hole(self):
         box = self.sandbox
@@ -416,31 +368,18 @@ class Explorer:
     def hole_here(self, hole):
         return float(np.linalg.norm(np.asarray(hole.world - self.camera.origin(), dtype=float) - self.camera.eye()))
 
-    def hole_text(self, what, write):
+    def hole_caption(self):
         hole = self.selected_hole()
-        if hole is None or what in self.hole_text_failed:
+        if hole is None or self.caption_failed:
             return None
         try:
-            return write(hole, blackhole.VIEWS[self.hole_view], self.hole_here(hole))
+            caption = holeview.caption(hole.radius_eq, self.hole_here(hole))
+            caption["drawn"] = self.orbits.enabled
+            return caption
         except Exception:
-            self.hole_text_failed.add(what)
-            log.exception("the black hole's %s failed; it is left out from now on", what)
+            self.caption_failed = True
+            log.exception("the black hole's light-bending box failed; it is left out from now on")
             return None
-
-    def hole_lines(self):
-        return self.hole_text("panel lines", lambda hole, view, here: holeview.panel_lines(
-            view, hole.radius_eq, here, duration_text(self.hole_clock_lag)))
-
-    def write_caption(self, hole, view, here):
-        time = self.sandbox.time
-        far = time.date_text(seconds=True)
-        own = solar.when_from(time.start, time.t - self.hole_clock_lag).strftime("%Y-%m-%d %H:%M:%S")
-        caption = holeview.caption(view, hole.radius_eq, here, far, own)
-        caption["drawn"] = self.orbits.enabled
-        return caption
-
-    def hole_caption(self):
-        return self.hole_text("formula box", self.write_caption)
 
     def fix_horizons(self):
         box = self.sandbox
@@ -533,7 +472,7 @@ class Explorer:
                  render.BLACK_HOLE_SOURCE, render.C_SOURCE, render.LENS_SOURCE, render.LIMB_BENDING_SOURCE)
         box.select(box.index_of["Sun"], "scenario")
         self.camera.focus(self.scene.get("Sun"))
-        self.hole_view = 0
+        blackhole.describe(radius, self.camera.orbit.dist)
         return (f"the Sun is now a {2.0 * radius:.1f} km black hole, seen from {self.camera.orbit.dist:.0f} km: "
                 f"same mass, so orbits stay, but nothing shines")
 
@@ -631,10 +570,8 @@ class Explorer:
         elif key == glfw.KEY_O:
             self.renderer.cycle_ring_boost()
         elif key == glfw.KEY_P:
-            what = "orbit rings" if self.hole_near_camera() is None else "orbit rings and black hole drawings"
+            what = "orbit rings and the Einstein ring" if self.has_black_hole() else "orbit rings"
             self.sandbox.say(f"{what} {'on' if self.orbits.toggle() else 'off'}")
-        elif key == glfw.KEY_B:
-            self.step_hole_view(-1 if mods & glfw.MOD_SHIFT else 1)
         elif key == glfw.KEY_R:
             self.request_restart("R key")
         elif key == glfw.KEY_F:
@@ -668,7 +605,6 @@ class Explorer:
         self.camera.update(dt)
         sim_dt = self.sandbox.frame(dt)
         self.fix_horizons()
-        self.tick_hole_clock(float(sim_dt or 0.0))
         self.swallow(float(sim_dt or 0.0))
         if len(self.sandbox.local) != len(self.scene.bodies):
             self.rebuild_scene("body counts differ")
@@ -732,7 +668,6 @@ class Explorer:
         self.renderer.icon_mask = None
         self.renderer.orbit_lines = None
         self.renderer.hole_marks = self.orbits.enabled
-        self.renderer.hole_view = blackhole.VIEWS[self.hole_view]
         n = len(self.scene.bodies)
         if len(self.sandbox.names) != n or len(self.physics.gm) != n or len(self.physics.parent) != n:
             log.debug("view masks skipped this frame: %d scene bodies, %d sandbox bodies, %d physics bodies", n,
@@ -762,7 +697,6 @@ class Explorer:
         self.count_frame()
         self.ui.fps = self.fps
         self.ui.vsync = self.vsync
-        self.ui.hole_lines = self.hole_lines()
         self.ui.formula = self.hole_caption()
         self.ui.hole_labels = self.renderer.hole_labels
         self.ui.draw(self.ctx, self.sandbox, width, height)

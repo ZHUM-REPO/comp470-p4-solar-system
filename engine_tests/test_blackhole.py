@@ -5,14 +5,12 @@ import unittest
 
 from engine_tests import support
 
-import numpy as np
-
 import blackhole
-import facts
+import sky
 
 log = logging.getLogger(__name__)
 GM_SUN = 1.32712440018e11
-AU_KM = 149597870.7
+SUN_RADIUS_KM = 695700.0
 
 
 def setUpModule():
@@ -24,100 +22,64 @@ class FormulaTests(unittest.TestCase):
     def setUp(self):
         self.r_s = blackhole.horizon_km(GM_SUN)
 
-    def test_sizes_for_a_black_hole_of_the_suns_mass(self):
+    def test_the_event_horizon_for_the_suns_mass(self):
         self.assertAlmostEqual(self.r_s, 2.9533, places=4)
-        self.assertAlmostEqual(blackhole.gm_of(self.r_s), GM_SUN, delta=1e-3)
-        self.assertAlmostEqual(blackhole.photon_sphere_km(self.r_s), 4.430, places=3)
-        self.assertAlmostEqual(blackhole.shadow_impact_km(self.r_s), 7.673, places=3)
-        self.assertAlmostEqual(blackhole.SHADOW_RADII, 3.0 * math.sqrt(3.0) / 2.0)
-        self.assertAlmostEqual(blackhole.isco_km(self.r_s), 8.860, places=3)
+        self.assertAlmostEqual(self.r_s, 2.0 * GM_SUN / 299792.458 ** 2, places=12)
+        self.assertAlmostEqual(blackhole.horizon_km(2.0 * GM_SUN) / self.r_s, 2.0, places=12)
 
-    def test_the_shadow_angle_follows_nemiroffs_a5_and_reaches_a_hemisphere_at_the_photon_sphere(self):
-        self.assertAlmostEqual(math.degrees(blackhole.shadow_angle(self.r_s, 4.0 * self.r_s)), 34.229, places=3)
-        self.assertAlmostEqual(math.sin(blackhole.shadow_angle(self.r_s, 4.0 * self.r_s)), 0.5625, places=12)
-        self.assertAlmostEqual(blackhole.shadow_angle(self.r_s, 1.5 * self.r_s), 0.5 * math.pi, places=12)
-        self.assertGreater(blackhole.shadow_angle(self.r_s, 1.2 * self.r_s), 0.5 * math.pi)
-        self.assertEqual(blackhole.shadow_angle(self.r_s, 0.5 * self.r_s), math.pi)
-        far = 1.0e6 * self.r_s
-        self.assertAlmostEqual(blackhole.shadow_angle(self.r_s, far) * far / blackhole.shadow_impact_km(self.r_s), 1.0,
-                               places=5)
-
-    def test_clocks_and_light_near_and_far(self):
-        self.assertAlmostEqual(blackhole.clock_rate(self.r_s, 4.0 * self.r_s), math.sqrt(0.75), places=12)
-        self.assertAlmostEqual(blackhole.redshift(self.r_s, 4.0 * self.r_s), 0.15470, places=5)
-        self.assertAlmostEqual(round(blackhole.clock_rate(2.8, 10.0), 2), 0.85)
-        self.assertAlmostEqual(1.0 - blackhole.clock_rate(self.r_s, AU_KM), 9.871e-9, delta=1e-12)
-        self.assertEqual(blackhole.clock_rate(self.r_s, self.r_s), 0.0)
-        self.assertEqual(blackhole.redshift(self.r_s, self.r_s), math.inf)
-
-    def test_tidal_stretch_matches_nasa_space_math(self):
-        nasa_gm = 6.67e-11 * 1.9e30 / 1.0e9
-        self.assertAlmostEqual(blackhole.tidal_m_s2(blackhole.horizon_km(nasa_gm), 100.0) / 507000.0, 1.0, delta=0.002)
-        self.assertAlmostEqual(blackhole.tidal_m_s2(self.r_s, 100.0), 5.31e5, delta=0.01e5)
-        self.assertAlmostEqual(blackhole.tidal_m_s2(self.r_s, 1000.0), 531.0, delta=1.0)
-        self.assertAlmostEqual(507000.0 / blackhole.EARTH_GRAVITY_M_S2, 52000.0, delta=1000.0)
-
-    def test_hawking_temperature_and_einstein_angle(self):
-        self.assertAlmostEqual(blackhole.hawking_kelvin(self.r_s) / 6.17e-8, 1.0, delta=0.002)
-        self.assertAlmostEqual(blackhole.einstein_angle(self.r_s, 4.0 * self.r_s), math.sqrt(0.5))
-        bend = blackhole.einstein_angle(self.r_s, 695700.0) ** 2
+    def test_light_grazing_the_sun_bends_by_nasas_value(self):
+        bend = blackhole.bend_angle(self.r_s, SUN_RADIUS_KM)
         self.assertAlmostEqual(math.degrees(bend) * 3600.0, blackhole.LIMB_BENDING_ARCSEC, delta=0.005)
+        self.assertAlmostEqual(bend / (4.0 * GM_SUN / (blackhole.C_KM_S ** 2 * SUN_RADIUS_KM)), 1.0, places=12)
+        self.assertAlmostEqual(blackhole.bend_angle(self.r_s, 2.0 * SUN_RADIUS_KM) / bend, 0.5, places=12)
+        self.assertAlmostEqual(blackhole.bend_angle(2.0 * self.r_s, SUN_RADIUS_KM) / bend, 2.0, places=12)
 
-    def test_every_source_has_a_link_and_a_read_date_and_papers_are_flagged(self):
-        sources = [blackhole.HORIZON_SOURCE, blackhole.PHOTON_SPHERE_SOURCE, blackhole.SHADOW_SOURCE,
-                   blackhole.CLOCK_SOURCE, blackhole.SHIFT_SOURCE, blackhole.ISCO_SOURCE, blackhole.TIDAL_SOURCE,
-                   blackhole.HAWKING_SOURCE, blackhole.LENS_SOURCE, blackhole.LIMB_BENDING_SOURCE, blackhole.C_SOURCE,
-                   blackhole.EARTH_AVERAGE_SOURCE, blackhole.SUN_SURFACE_SOURCE]
+    def test_the_einstein_ring_is_where_a_star_right_behind_is_seen(self):
+        for radii in (4.0, 16.0, 1.0e6):
+            distance = radii * self.r_s
+            ring = blackhole.einstein_angle(self.r_s, distance)
+            self.assertAlmostEqual(ring, math.sqrt(2.0 / radii), places=12)
+            self.assertAlmostEqual(blackhole.source_angle(ring, ring), 0.0, places=12)
+            self.assertAlmostEqual(blackhole.bend_angle(self.r_s, distance * ring), ring, places=12)
+        self.assertAlmostEqual(math.degrees(2.0 * blackhole.einstein_angle(self.r_s, 16.0 * self.r_s)), 40.5, places=1)
+        self.assertAlmostEqual(math.degrees(2.0 * blackhole.einstein_angle(self.r_s, 4.0 * self.r_s)), 81.0, places=1)
+
+    def test_stars_are_pushed_outwards_and_the_sky_inside_the_ring_is_flipped(self):
+        ring = blackhole.einstein_angle(self.r_s, 16.0 * self.r_s)
+        outside = blackhole.source_angle(2.0 * ring, ring)
+        self.assertAlmostEqual(outside, 1.5 * ring, places=12)
+        self.assertTrue(0.0 < outside < 2.0 * ring)
+        self.assertLess(blackhole.source_angle(0.5 * ring, ring), 0.0)
+        self.assertAlmostEqual(blackhole.source_angle(100.0 * ring, ring) / (100.0 * ring), 1.0, places=3)
+        seen = [0.6 * ring, 0.9 * ring, 1.1 * ring, 2.0 * ring, 5.0 * ring]
+        real = [blackhole.source_angle(angle, ring) for angle in seen]
+        self.assertEqual(real, sorted(real))
+        for angle in seen:
+            self.assertAlmostEqual(angle - blackhole.source_angle(angle, ring), ring * ring / angle, places=12)
+
+    def test_the_sky_shader_bends_with_the_same_formula(self):
+        self.assertIn("float beta = theta - u_lens_angles.x * u_lens_angles.x / theta;", sky.SKY_FRAGMENT_SHADER)
+        self.assertIn("if (theta <= u_lens_angles.y) {", sky.SKY_FRAGMENT_SHADER)
+
+    def test_every_source_has_a_link_and_a_read_date_and_none_waits_for_approval(self):
+        sources = [blackhole.HORIZON_SOURCE, blackhole.LENS_SOURCE, blackhole.LIMB_BENDING_SOURCE, blackhole.C_SOURCE]
         for source in sources:
             self.assertIn("https://", source)
             self.assertRegex(source, re.compile(r"read \d{4}-\d{2}-\d{2}"))
-        for source in (blackhole.ISCO_SOURCE, blackhole.HAWKING_SOURCE):
-            self.assertIn("needs ZZ's approval", source)
+            self.assertNotIn("needs ZZ's approval", source)
+        for source in sources[:3]:
+            self.assertIn("NASA Imagine the Universe", source)
+        self.assertIn("NIST", blackhole.C_SOURCE)
+        self.assertIn("a = 4m/r with m = GM/c^2", blackhole.LENS_SOURCE)
         self.assertNotIn("Wambsganss", blackhole.LENS_SOURCE)
+        names = [name for name in dir(blackhole) if name.endswith("_SOURCE")]
+        self.assertEqual(sorted(names), ["C_SOURCE", "HORIZON_SOURCE", "LENS_SOURCE", "LIMB_BENDING_SOURCE"])
 
-    def test_the_formula_views_and_the_numbers_their_drawings_use(self):
-        self.assertEqual(blackhole.VIEWS, ("all", "horizon", "photon_sphere", "shadow", "clock", "shift", "isco", "tidal",
-                                           "hawking", "bending"))
-        self.assertEqual([blackhole.view_number(view) for view in blackhole.VIEWS], list(range(10)))
-        for rate in blackhole.CLOCK_RATES:
-            radius = blackhole.radius_for_rate(self.r_s, rate)
-            self.assertAlmostEqual(blackhole.clock_rate(self.r_s, radius), rate, places=12)
-        self.assertAlmostEqual(blackhole.radius_for_rate(self.r_s, math.sqrt(0.75)) / self.r_s, 4.0, places=12)
-        self.assertEqual(sorted(blackhole.CLOCK_RATES), list(blackhole.CLOCK_RATES))
-        self.assertTrue(all(0.0 < rate < 1.0 for rate in blackhole.CLOCK_RATES))
-        self.assertTrue(all(radii > 1.0 for radii in blackhole.TIDAL_RADII + blackhole.WAVE_TICK_RADII))
-        here = 4.0 * self.r_s
-        self.assertEqual(blackhole.wavelength_factor(self.r_s, here), blackhole.clock_rate(self.r_s, here))
-        self.assertAlmostEqual((1.0 + blackhole.redshift(self.r_s, here)) * blackhole.wavelength_factor(self.r_s, here), 1.0,
-                               places=12)
-
-    def test_wave_cycles_counts_wavelengths_of_the_local_length(self):
-        far_length = 1.3 * self.r_s
-        r = np.linspace(1.15, 6.6, 400001) * self.r_s
-        per_km = 1.0 / (far_length * np.sqrt(1.0 - self.r_s / r))
-        counted = float(np.sum(0.5 * (per_km[1:] + per_km[:-1]) * np.diff(r)))
-        self.assertAlmostEqual(blackhole.wave_cycles(self.r_s, r[0], r[-1], far_length), counted, places=6)
-        self.assertEqual(blackhole.wave_cycles(self.r_s, r[0], r[0], far_length), 0.0)
-        along = blackhole.wave_cycles(self.r_s, r[0], r, far_length)
-        self.assertTrue((np.diff(along) > 0.0).all())
-        distant = 1.0e7 * self.r_s
-        self.assertAlmostEqual(blackhole.wave_cycles(self.r_s, distant, distant + far_length, far_length), 1.0, places=5)
-
-    def test_the_comparison_temperatures_are_the_fact_sheets_numbers(self):
-        sun = {fact.line: fact.reading for fact in facts.FACTS["Sun"]}
-        earth = {fact.line: fact.reading for fact in facts.FACTS["Earth"]}
-        sun_line = next(line for line in sun if line.startswith("surface:"))
-        earth_line = next(line for line in earth if line.startswith("average temperature:"))
-        self.assertIn(f"{blackhole.SUN_SURFACE_K:,.0f} K", sun_line)
-        self.assertIn(f"{blackhole.EARTH_AVERAGE_K:.0f} K", earth_line)
-        self.assertIn("'Effective temperature (K) 5772'", sun[sun_line])
-        self.assertIn("'Effective temperature (K) 5772'", blackhole.SUN_SURFACE_SOURCE)
-        self.assertIn(earth[earth_line], blackhole.EARTH_AVERAGE_SOURCE)
-        self.assertIn(facts.SHEETS["Sun"].source, blackhole.SUN_SURFACE_SOURCE)
-        self.assertIn(facts.SHEETS["Earth"].source, blackhole.EARTH_AVERAGE_SOURCE)
-        self.assertIn(facts.SHEETS["Sun"].read, blackhole.SUN_SURFACE_SOURCE)
-        self.assertIn(facts.SHEETS["Earth"].read, blackhole.EARTH_AVERAGE_SOURCE)
-        self.assertGreater(blackhole.EARTH_AVERAGE_K / blackhole.hawking_kelvin(self.r_s), 4.0e9)
+    def test_describe_logs_the_ring_for_the_camera(self):
+        with self.assertLogs("blackhole", level="INFO") as logs:
+            blackhole.describe(self.r_s, 16.0 * self.r_s)
+        self.assertIn("2.9533 km event horizon, seen from 47.3 km", logs.output[0])
+        self.assertIn("Einstein ring is 40.5 degrees across", logs.output[0])
 
 
 if __name__ == "__main__":
